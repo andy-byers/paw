@@ -45,6 +45,7 @@
     X(StringExpr) \
     X(PathExpr) \
     X(TryExpr) \
+    X(AddrOfExpr) \
     X(UnOpExpr) \
     X(BinOpExpr) \
     X(RangeExpr) \
@@ -75,7 +76,6 @@
 #define AST_PAT_LIST(X) \
     X(OrPat) \
     X(DerefPat) \
-    X(RefPat) \
     X(FieldPat) \
     X(StructPat) \
     X(VariantPat) \
@@ -114,7 +114,13 @@ struct AstSegment {
 };
 
 struct AstGenericBound {
+    paw_Bool is_maybe;
     struct AstPath path;
+};
+
+enum AstMutability {
+    AST_IMMUTABLE,
+    AST_MUTABLE,
 };
 
 static inline void ast_set_node(struct Ast *, NodeId, void *);
@@ -239,6 +245,7 @@ struct AstFieldDecl {
 
 struct AstParamDecl {
     AST_DECL_HEADER;
+    enum AstMutability mut;
     struct AstIdent ident;
     struct AstType *tag;
 };
@@ -311,7 +318,7 @@ static struct AstDecl *ast_new_field_decl(struct Ast *ast, struct SourceSpan spa
     return d;
 }
 
-static struct AstDecl *ast_new_param_decl(struct Ast *ast, struct SourceSpan span, NodeId id, DeclId did, struct AstIdent ident, struct AstType *tag)
+static struct AstDecl *ast_new_param_decl(struct Ast *ast, struct SourceSpan span, NodeId id, DeclId did, struct AstIdent ident, struct AstType *tag, enum AstMutability mut)
 {
     struct AstDecl *d = ast_new_decl(ast);
     d->ParamDecl_ = (struct AstParamDecl){
@@ -321,6 +328,7 @@ static struct AstDecl *ast_new_param_decl(struct Ast *ast, struct SourceSpan spa
         .kind = kAstParamDecl,
         .ident = ident,
         .tag = tag,
+        .mut = mut,
     };
     ast_set_node(ast, id, d);
     return d;
@@ -523,7 +531,7 @@ struct AstTypeHeader {
 
 struct AstRefType {
     AST_TYPE_HEADER;
-    paw_Bool is_mut : 1;
+    enum AstMutability mut;
     struct AstType *type;
 };
 
@@ -593,7 +601,7 @@ AST_TYPE_LIST(X)
 
 struct AstType *ast_new_type(struct Ast *ast);
 
-inline static struct AstType *ast_new_ref_type(struct Ast *ast, struct SourceSpan span, NodeId id, struct AstType *type, paw_Bool is_mut)
+inline static struct AstType *ast_new_ref_type(struct Ast *ast, struct SourceSpan span, NodeId id, struct AstType *type, enum AstMutability mut)
 {
     struct AstType *t = ast_new_type(ast);
     t->RefType_ = (struct AstRefType){
@@ -601,7 +609,7 @@ inline static struct AstType *ast_new_ref_type(struct Ast *ast, struct SourceSpa
         .span = span,
         .kind = kAstRefType,
         .type = type,
-        .is_mut = is_mut,
+        .mut = mut,
     };
     ast_set_node(ast, id, t);
     return t;
@@ -814,6 +822,12 @@ struct AstFieldExpr {
         struct AstIdent ident;
     };
     struct AstExpr *value;
+};
+
+struct AstAddrOfExpr {
+    AST_EXPR_HEADER;
+    enum AstMutability mut;
+    struct AstExpr *target;
 };
 
 struct AstUnOpExpr {
@@ -1147,6 +1161,20 @@ inline static struct AstExpr *ast_new_try_expr(struct Ast *ast, struct SourceSpa
         .id = id,
         .span = span,
         .kind = kAstTryExpr,
+        .target = target,
+    };
+    ast_set_node(ast, id, e);
+    return e;
+}
+
+inline static struct AstExpr *ast_new_addrof_expr(struct Ast *ast, struct SourceSpan span, NodeId id, struct AstExpr *target, enum AstMutability mut)
+{
+    struct AstExpr *e = ast_new_expr(ast);
+    e->AddrOfExpr_ = (struct AstAddrOfExpr){
+        .id = id,
+        .span = span,
+        .kind = kAstAddrOfExpr,
+        .mut = mut,
         .target = target,
     };
     ast_set_node(ast, id, e);
@@ -1518,13 +1546,10 @@ struct AstOrPat {
     struct AstPatList *pats;
 };
 
-struct AstRefPat {
-    AST_PAT_HEADER;
-    struct AstPat *referent;
-};
-
+// TODO: call this AstPtrPat which better represents the situation of matching on a pointer
 struct AstDerefPat {
     AST_PAT_HEADER;
+    enum AstMutability mut;
     struct AstPat *pointee;
 };
 
@@ -1553,6 +1578,9 @@ struct AstTuplePat {
 
 struct AstIdentPat {
     AST_PAT_HEADER;
+    paw_Bool is_ref : 1;
+    enum AstMutability ref_mut;
+    enum AstMutability mut;
     struct AstIdent ident;
 };
 
@@ -1607,26 +1635,14 @@ inline static struct AstPat *ast_new_or_pat(struct Ast *ast, struct SourceSpan s
     return p;
 }
 
-inline static struct AstPat *ast_new_ref_pat(struct Ast *ast, struct SourceSpan span, NodeId id, struct AstPat *referent)
-{
-    struct AstPat *p = ast_new_pat(ast);
-    p->RefPat_ = (struct AstRefPat){
-        .id = id,
-        .span = span,
-        .kind = kAstRefPat,
-        .referent = referent,
-    };
-    ast_set_node(ast, id, p);
-    return p;
-}
-
-inline static struct AstPat *ast_new_deref_pat(struct Ast *ast, struct SourceSpan span, NodeId id, struct AstPat *pointee)
+inline static struct AstPat *ast_new_deref_pat(struct Ast *ast, struct SourceSpan span, NodeId id, struct AstPat *pointee, enum AstMutability mut)
 {
     struct AstPat *p = ast_new_pat(ast);
     p->DerefPat_ = (struct AstDerefPat){
         .id = id,
         .span = span,
         .kind = kAstDerefPat,
+        .mut = mut,
         .pointee = pointee,
     };
     ast_set_node(ast, id, p);
@@ -1683,6 +1699,22 @@ inline static struct AstPat *ast_new_tuple_pat(struct Ast *ast, struct SourceSpa
         .span = span,
         .kind = kAstTuplePat,
         .elems = elems,
+    };
+    ast_set_node(ast, id, p);
+    return p;
+}
+
+inline static struct AstPat *ast_new_binding_pat(struct Ast *ast, struct SourceSpan span, NodeId id, struct AstIdent ident, enum AstMutability mut, paw_Bool is_ref, enum AstMutability ref_mut)
+{
+    struct AstPat *p = ast_new_pat(ast);
+    p->IdentPat_ = (struct AstIdentPat){
+        .id = id,
+        .span = span,
+        .kind = kAstIdentPat,
+        .ident = ident,
+        .is_ref = is_ref,
+        .ref_mut = ref_mut,
+        .mut = mut,
     };
     ast_set_node(ast, id, p);
     return p;

@@ -6,7 +6,7 @@
 // TODO: sleep should go in thread module (not yet implemented)
 
 #[extern]
-pub fn args() -> []*char;
+pub fn args() -> *[*char];
 
 
 // Represents an interval of time

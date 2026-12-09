@@ -1,0 +1,24 @@
+// coerce.paw
+
+#[test]
+pub fn weaken_mut_ptr() {
+    let mut value = ();
+
+    let p: *() = &mut value;
+
+    let p: *mut *() = &mut &mut value;
+    let p: **mut () = &mut &mut value;
+    let p: **() = &mut &mut value;
+}
+
+#[test]
+pub fn weaken_mut_slice() {
+    let values = [()].as_slice_mut();
+    let p: *mut [()] = values;
+
+    let p: *[()] = values;
+
+//    let p: *mut *() = &mut &mut value;
+//    let p: **mut () = &mut &mut value;
+//    let p: **() = &mut &mut value;
+}

@@ -123,9 +123,7 @@ AbiInfo arg_info(Context &X, Type const &type)
             return create_value(type.get_ty());
         case Type::Kind::STR:
         case Type::Kind::SLICE:
-            return create_value(
-                    // use `[i64 x 2]` since bitsize is 128
-                    X.get_array_ty(X.get_i64_ty(), 2));
+            PAW_UNREACHABLE();
         case Type::Kind::ARRAY:
             if (type.get_bitsize() == 0)
                 return CREATE_EMPTY(X);
@@ -324,9 +322,15 @@ AbiInfo arg_info(Context &X, Type const &type, RegisterInfo &regs)
         case Type::Kind::BOOL:
             DECREMENT_IF_NONZERO(regs.num_int_regs);
             return create_value(X.get_i8_ty());
+        case Type::Kind::PTR: {
+            PtrType const &t = (PtrType const &)type;
+            if (t.get_pointee_type() != nullptr
+                    && t.get_pointee_type()->is_dst())
+                return composite_info(X, type.get_ty(), regs);
+            // (fallthrough)
+        }
         case Type::Kind::CHAR:
         case Type::Kind::INT:
-        case Type::Kind::PTR:
             DECREMENT_IF_NONZERO(regs.num_int_regs);
             return create_value(ty);
         case Type::Kind::FLOAT:
@@ -334,6 +338,7 @@ AbiInfo arg_info(Context &X, Type const &type, RegisterInfo &regs)
             return create_value(ty);
         case Type::Kind::STR:
         case Type::Kind::SLICE:
+            PAW_UNREACHABLE();
         case Type::Kind::ARRAY:
         case Type::Kind::OBJECT:
             if (type.get_bitsize() == 0)

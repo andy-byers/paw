@@ -42,14 +42,14 @@ impl<T, E> Result<T, E> {
         self.expect_err("failed to unwrap error")
     }
 
-    pub fn expect(self, message: str) -> T {
+    pub fn expect(self, message: *str) -> T {
         match self {
             Ok(value) => value,
             Err(_) => panic(message),
         }
     }
 
-    pub fn expect_err(self, message: str) -> E {
+    pub fn expect_err(self, message: *str) -> E {
         match self {
             Err(error) => error,
             Ok(_) => panic(message),

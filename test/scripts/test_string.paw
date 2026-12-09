@@ -63,7 +63,7 @@ pub fn test_ends_with() {
 }
 
 
-fn check_find(s: str, sub: str, n: usize) {
+fn check_find(s: *str, sub: *str, n: usize) {
     match s.find(sub) {
         Some(i) => assert(i == n),
         None => assert(n == USIZE_MAX),
@@ -87,7 +87,7 @@ pub fn test_get() {
 
 ////#[test]
 ////pub fn test_split_and_join() {
-////    let check = |s: str, sep, parts: [str]| {
+////    let check = |s: *str, sep, parts: [*str]| {
 ////        let a = s.split(sep);
 ////        for i in 0..#a {
 ////            assert(a[i] == parts[i]);
@@ -122,7 +122,7 @@ pub fn test_get() {
 ////    assert(s == "cccbcccbadddddd");
 ////}
 ////
-////fn concat_with_self(v: str, n: int64) -> str {
+////fn concat_with_self(v: *str, n: int64) -> *str {
 ////    for i in 0..n { v ++= v; }
 ////    return v;
 ////}

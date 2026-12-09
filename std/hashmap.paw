@@ -12,8 +12,8 @@ use io;
 // for each available slot in the hash map, i.e. each section has a length
 // equal to the hash map capacity. A metadata entry consists of a flag
 // indicating if the entry is used as well as the highest 7 bits of the
-// key hash for that entry. Each item entry consists of an instance of 
-// the `Item<K, V>` structure.
+// hash for that entry. Each item entry consists of an instance of the 
+// `Item<K, V>` structure.
 
 use ptr;
 use slice;
@@ -28,7 +28,7 @@ const LOAD_CAPACITY: usize = 8;
 
 
 pub struct HashMap<K, V> {
-    buffer: *char,
+    buffer: *mut char,
     length: usize,
     capacity: usize,
 }
@@ -55,11 +55,11 @@ impl Metadata {
         self.data & 1 != 0
     }
 
-    pub fn clear_used_flag(*self) {
+    pub fn clear_used_flag(*mut self) {
         self.data = Self::encode(self.fingerprint(), false);
     }
 
-    pub fn set_used_flag(*self) {
+    pub fn set_used_flag(*mut self) {
         self.data = Self::encode(self.fingerprint(), true);
     }
 
@@ -67,7 +67,7 @@ impl Metadata {
         Fingerprint::new(self.data >> 1)
     }
 
-    pub fn set_fingerprint(*self, fingerprint: Fingerprint) {
+    pub fn set_fingerprint(*mut self, fingerprint: Fingerprint) {
         self.data = Self::encode(fingerprint, self.is_used());
     }
 
@@ -132,14 +132,21 @@ struct ItemInfo<K, V> {
 
 struct Cursor<K, V> {
     metadata: *Metadata,
-    items: []Item<K, V>,
+    items: *[Item<K, V>],
+    index: usize,
+}
+
+struct CursorMut<K, V> {
+    metadata: *mut Metadata,
+    items: *mut [Item<K, V>],
     index: usize,
 }
 
 impl<K, V> Copy for Cursor<K, V> {}
+impl<K, V> Copy for CursorMut<K, V> {}
 
 impl<K, V> Cursor<K, V> {
-    pub fn new(metadata: *Metadata, items: []Item<K, V>, index: usize) -> Self {
+    pub fn new(metadata: *Metadata, items: *[Item<K, V>], index: usize) -> Self {
         Self{metadata, items, index}
     }
 
@@ -191,41 +198,100 @@ impl<K, V> Cursor<K, V> {
         }
     }
 
-    pub fn set_key(*self, key: K, hash: uint64) {
+    pub fn next(*mut self) {
+        if self.index < self.items.len() {
+            self.index += 1;
+        }
+    }
+
+    pub fn next_wrapping(*mut self) {
+        self.index = (self.index + 1) & (self.items.len() - 1);
+    }
+}
+
+impl<K, V> CursorMut<K, V> {
+    pub fn new(metadata: *mut Metadata, items: *mut  [Item<K, V>], index: usize) -> Self {
+        Self{metadata, items, index}
+    }
+
+    pub fn as_cursor(*self) -> Cursor<K, V> {
+        let *Self{metadata, items, index} = self;
+        Cursor{metadata, items, index}
+    }
+
+    pub fn is_valid(*self) -> bool {
+        self.as_cursor().is_valid()
+    }
+
+    pub fn metadata(*mut self) -> *mut Metadata {
+        ptr::add_mut(self.metadata, self.index as isize)
+    }
+
+    pub fn prefix(*self) -> Fingerprint {
+        self.as_cursor().prefix()
+    }
+
+    pub fn key(*mut self) -> *mut K {
+        assert(self.is_occupied());
+        &mut self.items[self.index].key
+    }
+
+    pub fn value(*mut self) -> *mut V {
+        assert(self.is_occupied());
+        &mut self.items[self.index].value
+    }
+
+    pub fn state(*self) -> State {
+        self.as_cursor().state()
+    }
+
+    pub fn is_occupied(*self) -> bool {
+        self.as_cursor().is_occupied()
+    }
+
+    pub fn is_erased(*self) -> bool {
+        self.as_cursor().is_erased()
+    }
+
+    pub fn is_vacant(*self) -> bool {
+        self.as_cursor().is_vacant()
+    }
+
+    pub fn set_key(*mut self, key: K, hash: uint64) {
         let f = Fingerprint::from_hash(hash);
         self.metadata().set_fingerprint(f);
         self.metadata().set_used_flag();
         *self.key() = key;
     }
 
-    pub fn set_value(*self, value: V) {
+    pub fn set_value(*mut self, value: V) {
         *self.value() = value;
     }
 
-    pub fn set_occupied(*self, prefix: Fingerprint) {
+    pub fn set_occupied(*mut self, prefix: Fingerprint) {
         self.metadata().set_fingerprint(prefix);
         self.metadata().set_used_flag();
     }
 
-    pub fn set_vacant(*self) {
+    pub fn set_vacant(*mut self) {
         let prefix = Fingerprint::new(VACANT_VALUE);
         self.metadata().set_fingerprint(prefix);
         self.metadata().clear_used_flag();
     }
 
-    pub fn set_erased(*self) {
+    pub fn set_erased(*mut self) {
         let prefix = Fingerprint::new(TOMBSTONE_VALUE);
         self.metadata().set_fingerprint(prefix);
         self.metadata().clear_used_flag();
     }
 
-    pub fn next(*self) {
+    pub fn next(*mut self) {
         if self.index < self.items.len() {
             self.index += 1;
         }
     }
 
-    pub fn next_wrapping(*self) {
+    pub fn next_wrapping(*mut self) {
         self.index = (self.index + 1) & (self.items.len() - 1);
     }
 }
@@ -234,14 +300,14 @@ impl<K, V> Cursor<K, V> {
 impl<K: Hash + Eq<K>, V> HashMap<K, V> {
     pub fn new() -> Self {
         Self{
-            buffer: ptr::null::<char>(),
+            buffer: ptr::null_mut(),
             length: 0,
             capacity: 0,
         }
     }
 
-    pub fn from_array<const N: usize>(values: [N](K, V)) -> mem::Result<Self> {
-        let result = Self::new();
+    pub fn from_array<const N: usize>(values: [(K, V); N]) -> mem::Result<Self> {
+        let mut result = Self::new();
         for (k, v) in values {
             result.insert(k, v)?;
         }
@@ -256,22 +322,22 @@ impl<K: Hash + Eq<K>, V> HashMap<K, V> {
         self.capacity
     }
 
-    pub fn get<K2: Hash + Eq<K>>(*self, key: *K2) -> Option<*V> {
+    pub fn get<K2: ?Sized + Hash + Eq<K>>(*self, key: *K2) -> Option<*V> {
         match self.lookup(key, key.hash()) {
             Some(c) => Some(c.value()),
             None => None,
         }
     }
 
-    pub fn insert(*self, key: K, value: V) -> mem::Result<Option<V>> {
+    pub fn insert(*mut self, key: K, mut value: V) -> mem::Result<Option<V>> {
         self.ensure_one()?;
 
-        let erased = None;
+        let mut erased = None;
         let hash = key.hash();
-        let cursor = self.cursor(hash);
+        let mut cursor = self.cursor_mut(hash);
         let prefix = Fingerprint::from_hash(hash);
 
-        let counter = 0;
+        let mut counter = 0;
         while counter < self.capacity 
                 && !cursor.is_vacant() {
             if cursor.is_erased() {
@@ -297,9 +363,9 @@ impl<K: Hash + Eq<K>, V> HashMap<K, V> {
         Ok(None)
     }
 
-    pub fn remove(*self, key: *K) -> Option<V> {
-        match self.lookup(key, key.hash()) {
-            Some(c) => {
+    pub fn remove(*mut self, key: *K) -> Option<V> {
+        match self.lookup_mut(key, key.hash()) {
+            Some(mut c) => {
                 let v = ptr::read(c.value());
                 c.set_erased();
                 self.length -= 1;
@@ -349,7 +415,7 @@ impl<K: Hash + Eq<K>, V> HashMap<K, V> {
         Ok(offset + capacity * ITEM_STRIDE)
     }
 
-    fn items_region(*self) -> []Item<K, V> {
+    fn items_region(*self) -> *[Item<K, V>] {
         let items_offset = Self::compute_items_offset(self.capacity);
         let p = ptr::add(self.buffer, items_offset as isize) as *Item<K, V>;
         slice::from_raw_parts(p, self.capacity)
@@ -361,10 +427,22 @@ impl<K: Hash + Eq<K>, V> HashMap<K, V> {
         Cursor::new(self.buffer as *Metadata, items, index as usize)
     }
 
-    fn lookup<K2: Hash + Eq<K>>(*self, key: *K2, hash: uint64) -> Option<Cursor<K, V>> {
+    fn items_region_mut(*mut self) -> *mut [Item<K, V>] {
+        let items_offset = Self::compute_items_offset(self.capacity);
+        let p = ptr::add_mut(self.buffer, items_offset as isize) as *mut Item<K, V>;
+        slice::from_raw_parts_mut(p, self.capacity)
+    }
+
+    fn cursor_mut(*mut self, hash: uint64) -> CursorMut<K, V> {
+        let items = self.items_region_mut();
+        let index = hash & (self.capacity as uint64 - 1);
+        CursorMut::new(self.buffer as *mut Metadata, items, index as usize)
+    }
+
+    fn lookup<K2: ?Sized + Hash + Eq<K>>(*self, key: *K2, hash: uint64) -> Option<Cursor<K, V>> {
         if self.length == 0 { return None; }
         let prefix = Fingerprint::from_hash(hash);
-        let cursor = self.cursor(hash);
+        let mut cursor = self.cursor(hash);
         for _ in 0..self.capacity {
             match cursor.state() {
                 State::Occupied => {
@@ -381,7 +459,27 @@ impl<K: Hash + Eq<K>, V> HashMap<K, V> {
         None
     }
 
-    fn ensure_one(*self) -> mem::Result<()> {
+    fn lookup_mut<K2: ?Sized + Hash + Eq<K>>(*mut self, key: *K2, hash: uint64) -> Option<CursorMut<K, V>> {
+        if self.length == 0 { return None; }
+        let prefix = Fingerprint::from_hash(hash);
+        let mut cursor = self.cursor_mut(hash);
+        for _ in 0..self.capacity {
+            match cursor.state() {
+                State::Occupied => {
+                    if prefix.eq(&cursor.prefix())
+                            && key.eq(cursor.key()) {
+                        return Some(cursor);
+                    }
+                },
+                State::Vacant => break,
+                State::Erased => (),
+            }
+            cursor.next_wrapping();
+        }
+        None
+    }
+
+    fn ensure_one(*mut self) -> mem::Result<()> {
         let ITEM_ALIGNMENT: usize = mem::alignof::<Item<K, V>>();
         let ITEM_STRIDE: usize = mem::strideof::<Item<K, V>>();
         let GROWTH_FACTOR: usize = 1 << GROWTH_EXPONENT;
@@ -405,9 +503,9 @@ impl<K: Hash + Eq<K>, V> HashMap<K, V> {
 
         let buffer = mem::alloc(Self::compute_buffer_size(capacity)?)?;
         ptr::memset(buffer, 0 as char, capacity); // clear metadata
-        let map = HashMap{buffer, capacity, length: self.length};
+        let mut map = HashMap{buffer, capacity, length: self.length};
 
-        let cursor = self.cursor(0);
+        let mut cursor = self.cursor(0);
         while cursor.is_valid() {
             if cursor.is_occupied() {
                 let key = ptr::read(cursor.key());
@@ -467,7 +565,7 @@ impl<K: Hash + Eq<K>, V> Iter<K, V> {
 impl<K: Hash + Eq<K>, V> Iterator for Iter<K, V> {
     type Item = (*K, *V);
 
-    fn next(*self) -> Option<Self::Item> {
+    fn next(*mut self) -> Option<Self::Item> {
         while self.cursor.is_valid() {
             let c = self.cursor;
             self.cursor.next();
@@ -493,7 +591,7 @@ impl<K: Hash + Eq<K>, V> IntoIter<K, V> {
 }
 
 impl<K: Hash + Eq<K>, V> Drop for IntoIter<K, V> {
-    fn drop(*self) {
+    fn drop(*mut self) {
         // prevent Drop from being called on elements
         self.inner.length = 0;
     }
@@ -502,7 +600,7 @@ impl<K: Hash + Eq<K>, V> Drop for IntoIter<K, V> {
 impl<K: Hash + Eq<K>, V> Iterator for IntoIter<K, V> {
     type Item = (K, V);
 
-    fn next(*self) -> Option<Self::Item> {
+    fn next(*mut self) -> Option<Self::Item> {
         while self.cursor.is_valid() {
             let c = self.cursor;
             self.cursor.next();

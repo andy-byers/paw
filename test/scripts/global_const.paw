@@ -2,7 +2,7 @@
 
 pub const INT: int64 = 42;
 pub const FLOAT: float64 = 1.23;
-pub const STR: str = "abc";
+pub const STR: *str = "abc";
 
 #[test]
 pub fn test_primitive() {
@@ -53,14 +53,14 @@ pub fn test_block() {
 // TODO: no longer works because match expression lowering matches on address of target
 // TODO: one option would be to transform `*&x` into `x` at some point before constant folding occurs
 
-//const CONDITIONAL: str = if true {
+//const CONDITIONAL: *str = if true {
 //    THEN_ARM
 //} else {
 //    "error"
 //};
 //
 //const CONDITION: bool = true;
-//const THEN_ARM: str = "ok";
+//const THEN_ARM: *str = "ok";
 //
 //const BLOCK_COND: int64 = {
 //    let a = 1;

@@ -32,41 +32,41 @@ fn compute_array_size<T>(count: usize) -> Result<usize> {
     }
 }
 
-pub fn alloc<T>(count: usize) -> Result<*T> {
+pub fn alloc<T>(count: usize) -> Result<*mut T> {
     let size = compute_array_size::<T>(count)?;
-    Ok(raw_alloc(size)? as *T)
+    Ok(raw_alloc(size)? as *mut T)
 }
 
-pub fn realloc<T>(ptr: *T, count: usize) -> Result<*T> {
+pub fn realloc<T>(ptr: *mut T, count: usize) -> Result<*mut T> {
     let size = compute_array_size::<T>(count)?;
-    Ok(raw_realloc(ptr as *char, size)? as *T)
+    Ok(raw_realloc(ptr as *mut char, size)? as *mut T)
 }
 
-pub fn dealloc<T>(ptr: *T) {
-    raw_dealloc(ptr as *char)
+pub fn dealloc<T>(ptr: *mut T) {
+    raw_dealloc(ptr as *mut char)
 }
 
 
 pub fn drop<T>(value: T) {}
 
-pub fn drop_in_place<T>(ptr: *T) {}
+pub fn drop_in_place<T>(ptr: *mut T) {}
 
 #[extern = "paw_mem_forget"]
 pub fn forget<T>(value: T);
 
 #[extern = "malloc"] 
-fn malloc_(size: usize) -> *char;
+fn malloc_(size: usize) -> *mut char;
 
 #[extern = "realloc"] 
-fn realloc_(ptr: *char, size: usize) -> *char;
+fn realloc_(ptr: *mut char, size: usize) -> *mut char;
 
 #[extern = "free"] 
-fn free_(ptr: *char);
+fn free_(ptr: *mut char);
 
 #[extern = "aligned_alloc"] 
-fn aligned_alloc_(alignment: usize, size: usize) -> *char;
+fn aligned_alloc_(alignment: usize, size: usize) -> *mut char;
 
-fn ptr_as_result<T>(ptr: *T) -> Result<*T> {
+fn ptr_as_result<T>(ptr: *mut T) -> Result<*mut T> {
     if ptr as usize != 0 {
         Ok(ptr)
     } else {
@@ -74,19 +74,19 @@ fn ptr_as_result<T>(ptr: *T) -> Result<*T> {
     }
 }
 
-fn raw_alloc(size: usize) -> Result<*char> {
+fn raw_alloc(size: usize) -> Result<*mut char> {
     ptr_as_result(malloc_(size))
 }
 
-fn raw_realloc(ptr: *char, size: usize) -> Result<*char> {
+fn raw_realloc(ptr: *mut char, size: usize) -> Result<*mut char> {
     ptr_as_result(realloc_(ptr, size))
 }
 
-fn raw_dealloc(ptr: *char) {
+fn raw_dealloc(ptr: *mut char) {
     free_(ptr);
 }
 
-fn raw_aligned_alloc(alignment: usize, size: usize) -> Result<*char> {
+fn raw_aligned_alloc(alignment: usize, size: usize) -> Result<*mut char> {
     ptr_as_result(aligned_alloc_(alignment, size))
 }
 
@@ -111,4 +111,8 @@ impl<T> AsPtr<T> for MaybeUninit<T> {
     }
 }
 
-
+impl<T> AsPtrMut<T> for MaybeUninit<T> {
+    fn as_ptr_mut(*mut self) -> *mut T {
+        &mut self.inner
+    }
+}

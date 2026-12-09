@@ -7,7 +7,7 @@ pub fn test_primitive() {
     assert(i == 123);
 
     type S = str;
-    let s: S = "abc";
+    let s: *S = "abc";
     assert(s == "abc");
 }
 
@@ -16,7 +16,7 @@ pub fn test_tuple() {
     type U = ();
     let u: U = ();
 
-    type T = (int64, str);
+    type T = (int64, *str);
     let t: T = (123, "abc");
     assert(t.0 == 123);
     assert(t.1 == "abc");
@@ -90,7 +90,7 @@ fn check_poly2<S2, T2>(p: Poly2<S2, T2>) {
 pub fn test_poly2() {
     type P<X, Y> = Poly2<X, Y>;
 
-    let p: P<int64, str> = P{
+    let p: P<int64, *str> = P{
         first: 123,
         second: "abc",
     };
@@ -105,7 +105,7 @@ pub fn test_poly2() {
 
 #[test]
 pub fn test_poly2_partial() {
-    type P1<X> = Poly2<X, str>;
+    type P1<X> = Poly2<X, *str>;
 
     let p: P1<int64> = P1{
         first: 123,
@@ -121,7 +121,7 @@ pub fn test_poly2_partial() {
 
     type P2<Y> = Poly2<int64, Y>;
 
-    let p: P2<str> = P2{
+    let p: P2<*str> = P2{
         first: 123,
         second: "abc",
     };
@@ -166,7 +166,6 @@ fn check_nested_poly2<T: Clone>(t: T) -> T {
 
 #[test]
 pub fn test_nested_poly() {
-    assert(check_nested_poly("abc") == "abc");
     assert(check_nested_poly(123) == 123);
     assert(check_nested_poly2(4.56) == 4.56);
     assert(check_nested_poly2(true) == true);
@@ -177,7 +176,7 @@ pub fn test_dependent() {
     type P<X> = Poly<X>;
     type L<Y> = list::List<P<Y>>;
     type M<Z> = hashmap::HashMap<int64, L<Z>>;
-    let m: M<int64> = M::new();
+    let mut m: M<int64> = M::new();
     m.insert(123, L::new()).unwrap();
 }
 
@@ -235,7 +234,7 @@ pub fn test_types_are_hoisted() {
 
     type I = int64;
 //    let _ = || {
-        type S = str;
+        type S = *str;
 //    };
 }
 

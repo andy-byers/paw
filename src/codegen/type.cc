@@ -295,6 +295,17 @@ PtrType::PtrType(Context &X, Type *pointee_type)
 {
 }
 
+llvm::Type *PtrType::get_ty() const
+{
+    if (pointee_type_ != nullptr) {
+        if (pointee_type_->is_str_type())
+            return X->get_str_ty();
+        if (pointee_type_->is_slice_type())
+            return X->get_slice_ty();
+    }
+    return X->get_ptr_ty();
+}
+
 unsigned long PtrType::hash() const
 {
     auto h = hash_combine((unsigned long)get_kind(), HASH_SEED);

@@ -1,12 +1,14 @@
 
 add_library(paw_sema STATIC)
 target_sources(paw_sema
-    PUBLIC  impl.h
+    PUBLIC  coerce.h
+            impl.h
             resolver.h
             solve.h
             trait.h
             unify.h
-    PRIVATE collect_items.c
+    PRIVATE coerce.c
+            collect_items.c
             impl.c
             import.c
             lower_ast.c

@@ -10,7 +10,7 @@ impl Key for int64 {
     }
 }
 
-impl Key for str {
+impl Key for *str {
     fn key(*self) -> int64 {
         assert(self.len() > 0);
         self[self.len() - 1] as int64

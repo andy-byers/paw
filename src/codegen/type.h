@@ -57,6 +57,12 @@ public:
     bool is_fn_type() const { return kind_ == Kind::FN; }
     bool is_ptr_type() const { return kind_ == Kind::PTR; }
 
+    bool is_dst() const
+    {
+        return is_slice_type()
+            || is_str_type();
+    }
+
     bool is_signed_int() const;
 
     uint64_t get_size() const;
@@ -397,7 +403,7 @@ public:
 
     std::string to_string() const override
     {
-        return "*[" + element_type_->to_string() + "]";
+        return "[" + element_type_->to_string() + "]";
     }
 
     unsigned long hash() const override;
@@ -473,8 +479,10 @@ private:
 
 class PtrType: public Type {
 public:
-    explicit PtrType(Context &X, Type *pointee_type = nullptr);
+    explicit PtrType(Context &X, Type *pointee_type);
     ~PtrType() override = default;
+
+    llvm::Type *get_ty() const override;
 
     llvm::PointerType *get_pointer_ty() const
     {

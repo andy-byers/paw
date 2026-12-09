@@ -16,6 +16,12 @@ impl Key for str {
     }
 }
 
+impl Key for *str {
+    fn key(*self) -> int64 {
+        self.len() as int64
+    }
+}
+
 pub trait Key2<K: Key> {
     fn key2(*self) -> int64;
 }

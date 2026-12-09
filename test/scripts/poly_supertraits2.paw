@@ -1,14 +1,15 @@
-// supertraits2.paw
+// poly_supertraits2.paw
 
 use list::List;
+use slice;
 
 pub trait Collector<T: Copy>: IntoIterator<Item = *T> {
     fn collect_items(*self) -> List<T>;
 }
 
-impl<T: Copy> Collector<T> for []T {
+impl<T: Copy> Collector<T> for *[T] {
     fn collect_items(*self) -> List<T> {
-        let result = List::new();
+        let mut result = List::new();
         for item in self {
             result.push(*item).unwrap();
         }
@@ -21,7 +22,7 @@ pub fn call_supertrait_method() {
     let original = List::from_array([
         1, 10, 100
     ]).unwrap();
-    let values = original.to_slice()
+    let values = original.as_slice()
         .collect_items();
     assert(values[0] == 1);
     assert(values[1] == 10);

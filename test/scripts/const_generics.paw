@@ -4,7 +4,7 @@ use array;
 use ptr;
 
 pub struct StaticVec<const CAPACITY: usize, T> {
-    data: [CAPACITY]T,
+    data: [T; CAPACITY],
     len: usize,
 }
 
@@ -20,9 +20,9 @@ impl<const CAPACITY: usize, T> StaticVec<{CAPACITY}, T> {
         self.len
     }
 
-    pub fn push(*self, value: T) -> Result<(), T> {
+    pub fn push(*mut self, value: T) -> Result<(), T> {
         if self.len < CAPACITY {
-            ptr::write(&self.data[self.len], value);
+            ptr::write(&mut self.data[self.len], value);
             self.len += 1;
             Ok(())
         } else {
@@ -30,7 +30,7 @@ impl<const CAPACITY: usize, T> StaticVec<{CAPACITY}, T> {
         }
     }
 
-    pub fn pop(*self) -> T {
+    pub fn pop(*mut self) -> T {
         if self.len == 0 {
             panic("pop from empty vector");
         }
@@ -41,7 +41,7 @@ impl<const CAPACITY: usize, T> StaticVec<{CAPACITY}, T> {
 
 #[test]
 pub fn test() {
-    let vec = StaticVec::<5, _>::new();
+    let mut vec = StaticVec::<5, _>::new();
     vec.push(1).unwrap();
     vec.push(2).unwrap();
     vec.push(3).unwrap();

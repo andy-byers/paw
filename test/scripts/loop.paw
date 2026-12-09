@@ -5,7 +5,7 @@ use hashmap::HashMap;
 
 #[test]
 pub fn test_basic_loop() {
-    let n = 0;
+    let mut n = 0;
     for i in 0..3 { 
         n = n + i;
     }
@@ -28,7 +28,7 @@ pub fn test_basic_loop_2() {
 
 #[test]
 pub fn test_inclusive_loop() {
-    let n = 0;
+    let mut n = 0;
     for i in 0..=3 { 
         n = n + i;
     }
@@ -38,7 +38,7 @@ pub fn test_inclusive_loop() {
 #[test]
 pub fn test_numeric_for_loop() {
     let test = |start: int64, end: int64| -> int64 {
-        let n = 0;
+        let mut n = 0;
         for i in start..end {
             n = n + 1;
         }
@@ -51,8 +51,8 @@ pub fn test_numeric_for_loop() {
 
     // Loop bounds are copied onto the stack when the loop starts. Changing them
     // during the loop has no effect.
-    let n = 0;
-    let N = 10;
+    let mut n = 0;
+    let mut N = 10;
     for i in 0..N {
         n = n + 1;
         N = 0;
@@ -60,7 +60,7 @@ pub fn test_numeric_for_loop() {
     assert(n == 10);
 
     let test = |n| {
-        let f = None;
+        let mut f = None;
         for i in 0..100 {
             if i == n {
                 // Capture "i", the loop variable, when it is equal to "n". It should
@@ -91,7 +91,7 @@ pub fn test_nested_loops() {
 #[test]
 pub fn test_capture_loop_var_0() {
     let test = |n| {
-        let f = None;
+        let mut f = None;
         for i in 0..100{
             if i == n {
                 f = Some(|| i);
@@ -127,8 +127,8 @@ pub fn test_capture_loop_var_1() {
 }
 
 fn check_capture_loop_var_2(b: bool) -> int64 {
-    let f = None;
-    let n = 0;
+    let mut f = None;
+    let mut n = 0;
     for i in 0..8 {
         {
             n = n + 1;
@@ -160,7 +160,7 @@ pub fn test_capture_loop_var_break() {
 #[test]
 pub fn test_while_loop() {
     let test = |n| {
-        let count = 0;
+        let mut count = 0;
         while count < n {
             count = count + 1;
         }
@@ -173,10 +173,10 @@ pub fn test_while_loop() {
 
 #[test]
 pub fn test_break_continue_0() {
-    let a = "A";
-    let b = "B";
+    let mut a = "A";
+    let mut b = "B";
     for i in 0..100 {
-        let b = "C";
+        let mut b = "C";
         let c = "C";
         let d = "D";
         a = c;
@@ -195,10 +195,10 @@ pub fn test_break_continue_0() {
 
 #[test]
 pub fn test_break_continue_1() {
-    let a = "A";
-    let b = "B";
+    let mut a = "A";
+    let mut b = "B";
     for i in 0..100 {
-        let b = "C";
+        let mut b = "C";
         let c = "C";
         let d = "D";
         a = c;
@@ -217,7 +217,7 @@ pub fn test_break_continue_1() {
 
 #[test]
 pub fn test_break_continue_2() {
-    let n = -1;
+    let mut n = -1;
     for i in 0..3 {
         if i == 2 {
             break;
@@ -226,7 +226,7 @@ pub fn test_break_continue_2() {
     }
     assert(n == 1);
 
-    let n = -1;
+    let mut n = -1;
     for i in 0..3 {
         if i == 2 {
             continue;
@@ -237,7 +237,7 @@ pub fn test_break_continue_2() {
 
     // Capture loop variable "i" as an upvalue.
     let test = |n| {
-        let f = None;
+        let mut f = None;
         for i in 0..100 {
             if i == n {
                 let u = i;
@@ -253,7 +253,7 @@ pub fn test_break_continue_2() {
     assert(test(10)() == 30);
     assert(test(50)() == 150);
 
-    let i = 0;
+    let mut i = 0;
     while true {
         i = i + 1;
         break;
@@ -261,7 +261,7 @@ pub fn test_break_continue_2() {
 
     assert(i == 1);
 
-    let i = 0;
+    let mut i = 0;
     while true {
         if i == 10 {
             break;
@@ -271,7 +271,7 @@ pub fn test_break_continue_2() {
 
     assert(i == 10);
 
-    let i = 0;
+    let mut i = 0;
     while true {
         i = i + 1;
         if i >= 10 { 
@@ -283,8 +283,8 @@ pub fn test_break_continue_2() {
 
     assert(i == 10);
 
-    let i = 0;
-    let n = 0;
+    let mut i = 0;
+    let mut n = 0;
     while true {
         i = i + 1;
         if i & 1 != 0 {
@@ -296,8 +296,8 @@ pub fn test_break_continue_2() {
 
     assert(n == 5);
 
-    let i = 0;
-    let n = 0;
+    let mut i = 0;
+    let mut n = 0;
     while true {
         i = i + 1;
         if i & 1 != 0 {
@@ -313,8 +313,8 @@ pub fn test_break_continue_2() {
 
 #[test]
 pub fn test_loop_bounds_are_constant() {
-    let n = 0;
-    let N = 10;
+    let mut n = 0;
+    let mut N = 10;
     for i in 0..N {
         n = n + 1;
         N = 0;
@@ -324,7 +324,7 @@ pub fn test_loop_bounds_are_constant() {
 
 #[test]
 pub fn test_break_continue_3() {
-    let n = 0;
+    let mut n = 0;
     for i in 0..8 {
         n = n + 1;
         break;
@@ -332,7 +332,7 @@ pub fn test_break_continue_3() {
     assert(n == 1);
 
     let test = |n: int64| -> int64 {
-        let count = 0;
+        let mut count = 0;
         for i in 0..100 {
             if i == n {
                 break;
@@ -359,7 +359,7 @@ pub fn test_shadowed_by_loop_var() {
 
 #[test]
 pub fn test_load_and_store_instruction() {
-    let i = 0;
+    let mut i = 0;
     while true {
         i = i + 1;
         if i == 10 { 
@@ -371,7 +371,7 @@ pub fn test_load_and_store_instruction() {
 //#[test]
 //pub fn test_list() {
 //    let list = List::from_array([1, 2, 3, 4, 5]).unwrap();
-//    let list2 = List::new();
+//    let mut list2 = List::new();
 //    for x in list {
 //        list2.push(x).unwrap();
 //    }
@@ -388,7 +388,7 @@ pub fn test_load_and_store_instruction() {
 //        (2, 3), 
 //        (3, 4),
 //    ]).unwrap();
-//    let map2 = HashMap::new();
+//    let mut map2 = HashMap::new();
 //
 //    for x in map {
 //        let _ = map2.insert(x, map[x]).unwrap();
@@ -428,7 +428,7 @@ impl Ord<Self> for CustomRangeElement {
 }
 
 impl Increment for CustomRangeElement {
-    fn increment(*self) {
+    fn increment(*mut self) {
         self.value += 1;
     }
 }
@@ -437,7 +437,7 @@ impl Increment for CustomRangeElement {
 pub fn test_custom_range() {
     let start = CustomRangeElement{value: 1};
     let end = CustomRangeElement{value: 10};
-    let index = start.value;
+    let mut index = start.value;
     for i in start..end {
         assert(i.value == index);
         index = index + 1;
@@ -451,7 +451,7 @@ pub struct CustomIterator<T> {
 
 impl<T: Clone> Iterator for CustomIterator<T> {
     type Item = (usize, T);
-    fn next(*self) -> Option<(usize, T)> {
+    fn next(*mut self) -> Option<(usize, T)> {
         let iter = self.iter;
         if iter < self.self.elems.len() {
             self.iter = self.iter + 1;
@@ -479,7 +479,6 @@ pub fn test_custom_iterator() {
     let c = CustomIterable{
         elems: List::from_array([1, 2, 3, 4, 5]).unwrap(),
     };
-    let index = 0;
     for (x, y) in c {
         assert(x == y - 1);
     }

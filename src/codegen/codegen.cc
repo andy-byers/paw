@@ -250,9 +250,10 @@ private:
         return X->get_tuple_type(field_types);
     }
 
-    Type *create_ptr_type(IrType *irtype)
+    Type *create_ptr_type(IrType *pointee)
     {
-        return X->get_ptr_type();
+        return X->get_ptr_type(ir_is_dynsized_type(C, pointee)
+                ? get_or_create_type(pointee) : NULL);
     }
 
     Type *create_array_type(IrType *irtype)
@@ -269,10 +270,7 @@ private:
     Type *create_slice_type(IrType *irtype)
     {
         auto const elem_type = get_or_create_type(IrGetSlice(irtype)->type);
-        return X->get_struct_type({
-                    X->get_ptr_type(elem_type),
-                    X->get_int_type(IntKind::USIZE),
-                });
+        return X->get_slice_type(elem_type);
     }
 
     bool is_method_type(IrType *irtype)
@@ -684,12 +682,16 @@ public:
 
         auto *element_type = get_type(irtype);
         auto *array_ty = X.get_array_ty(*element_type, N);
-        llvm::Value *array = llvm::UndefValue::get(array_ty);
-        auto *element = READ_ARG_AS(state, *element_type, 0);
-        for (auto i = 0U; i < N; ++i) {
-            array = B->CreateInsertValue(array, element, i);
+        llvm::Value *array;
+        if (element_type->get_bitsize() != 0) {
+            array = llvm::UndefValue::get(array_ty);
+            auto *element = READ_ARG_AS(state, *element_type, 0);
+            for (auto i = 0U; i < N; ++i) {
+                array = B->CreateInsertValue(array, element, i);
+            }
+        } else {
+            array = llvm::Constant::getNullValue(array_ty);
         }
-
         state.create_return(array);
     }
 
@@ -851,14 +853,15 @@ public:
         state.create_return(result);
     }
 
-    void generate_field_getter(Mir const *mir, Fn *fn, Discriminant discr, size_t index)
+    void generate_fatptr_field_getter(Mir const *mir, Fn *fn, size_t index)
     {
         State state(X, fn);
-        auto *type = get_type(ir_deref(IrTypeList_first(mir->param_types)));
-        // TODO: either represent str and []T structurally, i.e. as ObjectType instead of [Str|Slice]Type, or write method to convert to structural repr
-        if (type->is_slice_type() || type->is_str_type()) type = X.get_object_type({{X.get_ptr_type(), X.get_int_type(IntKind::ISIZE)}});
-        Object object(state, READ_ARG(state, 0), cast<ObjectType>(type));
-        state.create_return(object.get_field(discr, index));
+        auto *struct_ty = X.get_fatptr_ty();
+        auto *struct_ptr = state.get_arg(0);
+        auto *element_ty = struct_ty->getElementType(index);
+        auto *element_ptr = B->CreateConstInBoundsGEP2_32(
+                struct_ty, struct_ptr, 0, index);
+        state.create_return(B->CreateLoad(element_ty, element_ptr));
     }
 
     void generate_fmt_write_float(Mir const *mir, Fn *fn)
@@ -972,7 +975,7 @@ public:
                          X.get_isize_ty(), X.get_ptr_ty()}, false))
                     .getCallee());
 
-            auto *message_type = X.get_slice_type(X.get_char_type());
+            auto *message_type = X.get_ptr_type(X.get_slice_type(X.get_char_type()));
             FnType fn_type(X, X.get_unit_type(), { message_type });
             Fn fn(X, "paw_panic_handler", llvm::Function::ExternalLinkage, &fn_type);
             fn.get_fn()->setDoesNotThrow();
@@ -1071,6 +1074,9 @@ public:
         if (is_core_op(mir, "ptr", "add"))
             return generate_ptr_add(mir, fn);
 
+        if (is_core_op(mir, "ptr", "add_mut"))
+            return generate_ptr_add(mir, fn);
+
         if (is_core_op(mir, "ptr", "strlen"))
             return generate_ptr_strlen(mir, fn);
 
@@ -1090,19 +1096,19 @@ public:
             return generate_mem_drop_in_place(mir, fn);
 
         if (has_extern_name(mir, "paw_slice_as_ptr"))
-            return generate_field_getter(mir, fn, Discriminant::base(), 0);
+            return generate_fatptr_field_getter(mir, fn, 0);
 
         if (has_extern_name(mir, "paw_slice_len"))
-            return generate_field_getter(mir, fn, Discriminant::base(), 1);
+            return generate_fatptr_field_getter(mir, fn, 1);
 
         if (has_extern_name(mir, "paw_slice_from_raw_parts"))
             return generate_from_raw_parts(mir, fn);
 
         if (has_extern_name(mir, "paw_str_as_ptr"))
-            return generate_field_getter(mir, fn, Discriminant::base(), 0);
+            return generate_fatptr_field_getter(mir, fn, 0);
 
         if (has_extern_name(mir, "paw_str_len"))
-            return generate_field_getter(mir, fn, Discriminant::base(), 1);
+            return generate_fatptr_field_getter(mir, fn, 1);
 
         if (has_extern_name(mir, "paw_str_from_raw_parts"))
             return generate_from_raw_parts(mir, fn);
@@ -1403,8 +1409,8 @@ public:
             case kIrAdt:
                 return create_constant_adt(value, IrGetAdt(type));
             default:
-                paw_assert(IrIsString(type));
-                return get_constant_str((::Str const *)value.p);
+                paw_assert(IrIsPtr(type) && IrIsString(ir_deref(type)));
+                return get_constant_str(value.s);
         }
     }
 
@@ -1429,21 +1435,6 @@ private:
 
         if (state_ != nullptr)
             B->SetInsertPoint(before);
-    }
-
-    Owned<Fn> create_internal_method(IrType *irself, std::string name, Type *return_type, llvm::ArrayRef<Type *> param_types)
-    {
-        auto type = std::make_unique<FnType>(X,
-                return_type, param_types);
-        auto value = std::make_unique<Fn>(X,
-                mangle_internal_method_name(C, irself, name),
-                llvm::Function::PrivateLinkage,
-                type.get());
-
-        return {
-            std::move(type),
-            std::move(value),
-        };
     }
 
     void register_mir(Mir const *mir)
@@ -1486,9 +1477,14 @@ private:
         return fns_.insert(mir->type, std::move(fn)).get();
     }
 
+    bool is_fat_ptr(IrType *type)
+    {
+        return IrIsPtr(type) && ir_is_dynsized_type(C, ir_deref(type));
+    }
+
     bool is_thin_ptr(IrType *type)
     {
-        return IrIsPtr(type) && !IrIsString(ir_deref(type)) && !IrIsSlice(ir_deref(type));
+        return IrIsPtr(type) && !ir_is_dynsized_type(C, ir_deref(type));
     }
 
     void create_instruction(MirInstruction *instr)
@@ -1735,10 +1731,16 @@ private:
     void create_array(MirArray const &x)
     {
         auto *array_type = cast<ArrayType>(get_place_type(x.output));
-        llvm::Value *array = llvm::UndefValue::get(array_type->get_ty());
-        for (unsigned i = 0; i < (unsigned)x.elems->count; ++i) {
-            auto *elem = operand(x.elems->data[i]);
-            array = B->CreateInsertValue(array, elem, i);
+
+        llvm::Value *array;
+        if (array_type->get_bitsize() != 0) {
+            array = llvm::UndefValue::get(array_type->get_ty());
+            for (unsigned i = 0; i < (unsigned)x.elems->count; ++i) {
+                auto *elem = operand(x.elems->data[i]);
+                array = B->CreateInsertValue(array, elem, i);
+            }
+        } else {
+            array = llvm::Constant::getNullValue(*array_type);
         }
         set_result(x.output, array);
     }
@@ -1748,14 +1750,29 @@ private:
         return get_type(ir_remove_indirection(C, irtype));
     }
 
+    std::pair<llvm::Value *, Type *> autoderef_operand(MirPlace place)
+    {
+        llvm::Value *pointer;
+        auto *irtype = get_place_irtype(place);
+        if (is_thin_ptr(irtype)) {
+            pointer = operand(place);
+            for (;;) {
+                paw_assert(is_thin_ptr(irtype));
+                irtype = ir_deref(irtype);
+                if (!is_thin_ptr(irtype))
+                    break;
+                pointer = B->CreateLoad(*get_type(irtype), pointer);
+            }
+        } else {
+            pointer = state_->get_raw_value(place.r);
+        }
+        return std::make_pair(pointer, get_type(irtype));
+    }
+
     void create_structgep(struct MirStructGEP const &x)
     {
-        auto *irtype = get_place_irtype(x.object);
-        auto *value = !is_thin_ptr(irtype)
-            ? state_->get_raw_value(x.object.r)
-            : operand(x.object);
-        auto *obj_type = (ObjectType *)get_deref_type(irtype);
-        Object obj(*state_, value, obj_type);
+        auto const [value, type] = autoderef_operand(x.object);
+        Object obj(*state_, value, (ObjectType *)type);
 
         Discriminant const discr(x.discr);
         auto *field_ptr = obj.get_field_ptr(discr, unsigned(x.field));
@@ -1764,20 +1781,17 @@ private:
 
     void create_arraygep(MirArrayGEP const &x)
     {
-        auto *array_irtype = get_place_irtype(x.array);
+        auto const [array, array_type] = autoderef_operand(x.array);
         auto *output_irtype = get_place_irtype(x.output);
-        auto *array = operand(x.array);
         auto *index = operand(x.index);
 
         {
-            auto *konst = IrGetArray(ir_deref(array_irtype))->length;
-            paw_assert(konst->kind == IR_CONST_VALUE);
-            auto const length = (size_t)konst->value.value.usize;
+            auto const length = ((ArrayType *)array_type)->get_length();
             X.create_check_bounds(index, X.create_isize(length));
         }
 
         auto *element_type = get_type(ir_deref(output_irtype));
-        auto *element_ptr = B->CreateInBoundsGEP(element_type->get_ty(), array, index);
+        auto *element_ptr = B->CreateInBoundsGEP(*element_type, array, index);
         set_result(x.output, element_ptr);
     }
 

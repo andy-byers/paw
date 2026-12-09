@@ -17,7 +17,6 @@ typedef struct IrGenericArg IrGenericArg;
 
 // NOTE: kIrGeneric must be the last type due to "IR_NUM_TYPE_KINDS"
 //   macro below.
-
 #define IR_TYPE_LIST(X) \
     X(Unit) \
     X(Bool) \
@@ -42,6 +41,11 @@ enum IrTypeKind {
 #define DEFINE_ENUM(X) kIr##X,
     IR_TYPE_LIST(DEFINE_ENUM)
 #undef DEFINE_ENUM
+};
+
+enum IrMutability {
+    IR_IMMUTABLE,
+    IR_MUTABLE,
 };
 
 #define IR_NUM_TYPE_KINDS (kIrGeneric + 1)
@@ -119,6 +123,7 @@ struct IrString {
 
 struct IrPtr {
     IR_TYPE_HEADER;
+    enum IrMutability mut;
     struct IrType *pointee;
 };
 
@@ -245,7 +250,7 @@ IrType *ir_new_char(struct Compiler *C);
 IrType *ir_new_int(struct Compiler *C, enum IrIntKind ikind);
 IrType *ir_new_float(struct Compiler *C, enum IrFloatKind fkind);
 IrType *ir_new_string(struct Compiler *C);
-IrType *ir_new_ptr(struct Compiler *C, IrType *pointee);
+IrType *ir_new_ptr(struct Compiler *C, IrType *pointee, enum IrMutability mut);
 IrType *ir_new_adt(struct Compiler *C, DeclId did, struct IrGenericArgs *args);
 IrType *ir_new_fn_ptr(struct Compiler *C, struct IrTypeList *params, IrType *result);
 IrType *ir_new_closure(struct Compiler *C, DeclId did, struct IrGenericArgs *args);
@@ -427,6 +432,7 @@ struct IrAdtDef {
     struct IrGenericDefs *generics;
     struct IrVariantDefs *variants;
     DeclId did;
+    paw_Bool is_sized : 1;
     paw_Bool is_struct : 1;
     paw_Bool is_pub : 1;
 };
@@ -519,10 +525,24 @@ EXTERN_C IrGenericArgs *ir_get_generic_args(struct Compiler *C, DeclId did);
 EXTERN_C IrConstraints *ir_get_constraints(struct Compiler *C, DeclId did);
 EXTERN_C IrTraitList *ir_get_trait_bounds(struct Compiler *C, DeclId did);
 
+EXTERN_C paw_Bool ir_is_sized(struct Compiler *C, IrType *type);
+
 EXTERN_C paw_Bool ir_needs_drop(struct Compiler *C, IrType *type);
 EXTERN_C IrType *ir_get_custom_drop_type(struct Compiler *C, IrType *type);
 EXTERN_C IrType *ir_materialize_drop_type(struct Compiler *C, IrType *type);
 EXTERN_C IrType *ir_get_drop_type(struct Compiler *C, IrType *type);
+
+struct IrAdjustments {
+    int num_derefs;
+    enum IrMutability ref_mut;
+    paw_Bool has_ref;
+};
+
+DEFINE_MAP(IrAdjustmentMap, P_ID_HASH, P_ID_EQUALS, NodeId, struct IrAdjustments)
+
+void ir_set_adjustments(struct Compiler *C, NodeId id, struct IrAdjustments ads);
+struct IrAdjustments ir_adjustments_for(struct Compiler *C, NodeId id);
+IrType *ir_apply_adjustments(struct Compiler *C, IrType *type, struct IrAdjustments ads);
 
 
 void ir_set_generic_args(struct Compiler *C, DeclId did, IrGenericArgs *args);
@@ -630,9 +650,9 @@ paw_Bool ir_trait_contains_inference_var(struct Compiler *C, IrTrait *trait);
 
 DeclId ir_get_method_from_parent(struct Compiler *C, DeclId parent_did, Str const *name);
 
-EXTERN_C paw_Bool ir_is_unsized_type(struct Compiler *C, IrType *type);
+EXTERN_C paw_Bool ir_is_dynsized_type(struct Compiler *C, IrType *type);
 EXTERN_C IrType *ir_remove_indirection(struct Compiler *C, IrType *type);
-EXTERN_C IrTypeList *ir_autoptr_chain(struct Compiler *C, IrType *type);
+EXTERN_C IrTypeList *ir_deref_chain(struct Compiler *C, IrType *type);
 
 static IrType *ir_projection_self(struct IrProjection const *t)
 {
@@ -675,6 +695,16 @@ static IrType *ir_deref(IrType *type)
 static IrType *ir_auto_deref(IrType *type)
 {
     return IrIsPtr(type) ? ir_deref(type) : type;
+}
+
+static int ir_get_indirection_level(IrType *type)
+{
+    int level = 0;
+    while (IrIsPtr(type)) {
+        type = ir_deref(type);
+        ++level;
+    }
+    return level;
 }
 
 IrDefs *ir_inherent_impls_for(struct Compiler *C, IrType *self);

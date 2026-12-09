@@ -2,8 +2,8 @@
 
 #[test]
 pub fn test() {
-    let counts = (0, 0, 0);
-    let pcounts = &counts;
+    let mut counts = (0, 0, 0);
+    let pcounts = &mut counts;
     let check2 = |a: int64, b: int64| {
         assert(pcounts.0 == a);
         assert(pcounts.1 == b);

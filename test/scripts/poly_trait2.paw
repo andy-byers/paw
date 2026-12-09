@@ -3,11 +3,11 @@
 use list::List;
 use string::String;
 
-pub trait TestDefault {
+pub trait TestDefault: Sized {
     fn test_default() -> Self;
 }
 
-pub trait TestMerge<Rhs> {
+pub trait TestMerge<Rhs>: Sized {
     fn merge(*self, rhs: *Rhs) -> Self;
 }
 
@@ -17,7 +17,7 @@ pub trait TestReduce<T: TestMerge<T> + TestDefault> {
 
 impl<T: TestMerge<T> + TestDefault> TestReduce<T> for List<T> {
     fn test_reduce(*self) -> T {
-        let total = T::test_default();
+        let mut total = T::test_default();
         for value in self {
             total = total.merge(value);
         }
@@ -45,9 +45,9 @@ impl TestDefault for String {
 
 impl TestMerge<String> for String {
     fn merge(*self, rhs: *Self) -> Self {
-        let result = String::new();
-        result.extend(self.to_slice()).unwrap();
-        result.extend(rhs.to_slice()).unwrap();
+        let mut result = String::new();
+        result.extend(self.as_slice()).unwrap();
+        result.extend(rhs.as_slice()).unwrap();
         result
     }
 }

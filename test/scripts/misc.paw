@@ -19,18 +19,18 @@ pub fn test_io() {
         .with_read(true)
         .with_write(true)
         .with_truncate(true);
-    let file = File::open(&path, flags).unwrap();
+    let mut file = File::open(&path, flags).unwrap();
 
     assert(file_size(&file) == 0);
-    let n = file.write(test.to_slice()).unwrap();
+    let n = file.write(test.as_slice()).unwrap();
     assert(n == test.len());
 
-    let data = List::new();
+    let mut data = List::new();
     data.resize(test.len(), '\0').unwrap();
     file.seek(0, io::Seek::Begin);
-    assert(file.read(data.to_slice()).unwrap() == test.len());
+    assert(file.read(data.as_slice_mut()).unwrap() == test.len());
     assert(file_size(&file) == n);
-    assert(data.to_slice().eq(&test.to_slice()));
+    assert(data.as_slice().eq(test.as_slice()));
     let _ = file.close();
 }
 

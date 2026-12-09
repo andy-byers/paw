@@ -118,6 +118,10 @@ struct ResolvedSegment {
         int modno;
         NodeId id;
         int upvalue;
+        struct {
+            NodeId id;
+            paw_Bool is_param;
+        } var;
     };
 };
 

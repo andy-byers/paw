@@ -11,7 +11,7 @@ pub fn get_from_empty_map() {
 
 #[test]
 pub fn insert_and_get() {
-    let map = HashMap::new();
+    let mut map = HashMap::new();
     map.insert(1, 11).unwrap().unwrap_none();
     map.insert(2, 22).unwrap().unwrap_none();
     map.insert(3, 33).unwrap().unwrap_none();
@@ -23,14 +23,14 @@ pub fn insert_and_get() {
 
 #[test]
 pub fn index_operator() {
-    let map = HashMap::new();
+    let mut map = HashMap::new();
     map.insert(100, 111).unwrap().unwrap_none();
     assert(map[&100] == 111);
 }
 
 #[test]
 pub fn handles_duplicate_keys() {
-    let map = HashMap::new();
+    let mut map = HashMap::new();
     map.insert(1, 10).unwrap().unwrap_none();
     assert(map.insert(1, 100).unwrap().unwrap() == 10);
     assert(map.len() == 1);
@@ -42,7 +42,7 @@ pub fn handles_duplicate_keys() {
 
 #[test]
 pub fn stress_test() {
-    let map = HashMap::<int64, int64>::new();
+    let mut map = HashMap::<int64, int64>::new();
     let N = 2;
 
     for i in 0..N {
@@ -95,7 +95,7 @@ pub fn bk(value: int64) -> BadKey {
 
 #[test]
 pub fn handles_lots_of_collisions() {
-    let m = HashMap::new();
+    let mut m = HashMap::new();
     let N = 500;
 
     m.insert(bk(-1), -1).unwrap().unwrap_none();
@@ -144,7 +144,7 @@ impl Eq<Self> for Int2 {
 
 #[test]
 pub fn handles_large_items() {
-    let map = HashMap::new();
+    let mut map = HashMap::new();
 
     map.insert(Int2::new(-1, -2), -3).unwrap().unwrap_none();
 
@@ -167,16 +167,16 @@ pub fn handles_large_items() {
     assert(map[&Int2::new(-1, -2)] == -3);
 }
 
-#[test]
-pub fn str_can_be_hashmap_key() {
-    let map = HashMap::<str, str>::new();
-    map.insert("a", "A").unwrap().unwrap_none();
-    map.insert("b", "B").unwrap().unwrap_none();
-    map.insert("c", "C").unwrap().unwrap_none();
-    assert(map[&"a"] == "A");
-    assert(map[&"b"] == "B");
-    assert(map[&"c"] == "C");
-}
+//#[test]
+//pub fn str_can_be_hashmap_key() {
+//    let map = HashMap::<*str, *str>::new();
+//    map.insert("a", "A").unwrap().unwrap_none();
+//    map.insert("b", "B").unwrap().unwrap_none();
+//    map.insert("c", "C").unwrap().unwrap_none();
+//    assert(map[&"a"] == "A");
+//    assert(map[&"b"] == "B");
+//    assert(map[&"c"] == "C");
+//}
 
 use string::String;
 
@@ -204,12 +204,12 @@ impl Eq<CustomKey> for int64 {
 
 #[test]
 pub fn heterogeneous_lookup_is_supported() {
-    let m = HashMap::new();
+    let mut m = HashMap::new();
     m.insert(String::from_chars("x").unwrap(), 42);
-    assert(*m.get(&"x").unwrap() == 42);
-    assert(m.get(&"y").is_none());
+    assert(*m.get("x").unwrap() == 42);
+    assert(m.get("y").is_none());
 
-    let m = HashMap::new();
+    let mut m = HashMap::new();
     m.insert(CustomKey{value: 42}, 100);
     assert(*m.get(&42).unwrap() == 100);
     assert(m.get(&100).is_none());

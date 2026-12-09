@@ -1,6 +1,6 @@
 // poly_impl2.paw
 
-pub trait TestFrom<T> {
+pub trait TestFrom<T>: Sized {
     fn test_from(value: T) -> Self;
 }
 

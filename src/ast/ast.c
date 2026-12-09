@@ -216,6 +216,11 @@ static void AcceptTryExpr(struct AstVisitor *V, struct AstTryExpr *e)
     AcceptExpr(V, e->target);
 }
 
+static void AcceptAddrOfExpr(struct AstVisitor *V, struct AstAddrOfExpr *e)
+{
+    AcceptExpr(V, e->target);
+}
+
 static void AcceptUnOpExpr(struct AstVisitor *V, struct AstUnOpExpr *e)
 {
     AcceptExpr(V, e->target);
@@ -455,11 +460,6 @@ static void AcceptPathType(struct AstVisitor *V, struct AstPathType *t)
 static void AcceptOrPat(struct AstVisitor *V, struct AstOrPat *e)
 {
     accept_pat_list(V, e->pats);
-}
-
-static void AcceptRefPat(struct AstVisitor *V, struct AstRefPat *e)
-{
-    AcceptPat(V, e->referent);
 }
 
 static void AcceptDerefPat(struct AstVisitor *V, struct AstDerefPat *e)
@@ -1043,7 +1043,7 @@ static void dump_type(Printer *P, struct AstType *type)
             struct AstRefType *t = AstGetRefType(type);
             DUMP_CSTR(P, "type: ");
             dump_type(P, t->type);
-            DUMP_FMT(P, "is_mut: %d", t->is_mut);
+            DUMP_FMT(P, "mut: %s", t->mut == AST_MUTABLE ? "true" : "false");
             break;
         }
         case kAstPathType: {
@@ -1196,6 +1196,13 @@ static void dump_expr(Printer *P, struct AstExpr *expr)
             struct AstStringExpr *e = AstGetStringExpr(expr);
             PAW_UNUSED(e);
             // TODO
+            break;
+        }
+        case kAstAddrOfExpr: {
+            struct AstAddrOfExpr *e = AstGetAddrOfExpr(expr);
+            DUMP_CSTR(P, "target: ");
+            DUMP_FMT(P, "mut: %d\n", e->mut == AST_MUTABLE ? "true" : "false");
+            dump_expr(P, e->target);
             break;
         }
         case kAstUnOpExpr: {
@@ -1410,7 +1417,7 @@ static void print_type(paw_Env *P, Buffer *buf, struct AstType *type)
         case kAstRefType: {
             struct AstRefType *t = AstGetRefType(type);
             lib_add_char(P, buf, '*');
-            if (t->is_mut)
+            if (t->mut == AST_MUTABLE)
                 L_ADD_LITERAL(P, buf, "mut ");
             print_type(P, buf, t->type);
             break;
@@ -1422,20 +1429,18 @@ static void print_type(paw_Env *P, Buffer *buf, struct AstType *type)
         }
         case kAstSliceType: {
             struct AstSliceType const *t = AstGetSliceType(type);
-            L_ADD_LITERAL(P, buf, "[]");
-            //if (t->is_mut)
-            //    L_ADD_LITERAL(P, buf, "mut ");
+            lib_add_char(P, buf, '[');
             print_type(P, buf, t->type);
+            lib_add_char(P, buf, ']');
             break;
         }
         case kAstArrayType: {
             struct AstArrayType const *t = AstGetArrayType(type);
             lib_add_char(P, buf, '[');
+            print_type(P, buf, t->type);
+            L_ADD_LITERAL(P, buf, "; ");
             print_expr(P, buf, t->length);
             lib_add_char(P, buf, ']');
-            //if (t->is_mut)
-            //    L_ADD_LITERAL(P, buf, "mut ");
-            print_type(P, buf, t->type);
             break;
         }
         case kAstTupleType: {

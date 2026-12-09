@@ -27,9 +27,9 @@ pub fn test_arguments() {
 
 #[test]
 pub fn test_assignment() {
-    let ex = Enum::<int64>::X;
-    let ey = Enum::<int64>::Y(1);
-    let ez = Enum::<int64>::Z(2, 3);
+    let mut ex = Enum::<int64>::X;
+    let mut ey = Enum::<int64>::Y(1);
+    let mut ez = Enum::<int64>::Z(2, 3);
 
     ez = ex;
     ex = ey;
@@ -101,23 +101,23 @@ pub fn test_chain_option2() {
     chain_option2_aux("abc");
 }
 
-fn result(b: bool) -> Result<int64, str> {
+fn result(b: bool) -> Result<int64, *str> {
     if b {
-        return Result::<int64, str>::Ok(42);
+        return Result::<int64, *str>::Ok(42);
     } else {
-        return Result::<int64, str>::Err("bad");
+        return Result::<int64, *str>::Err("bad");
     }
 }
 
 #[test]
 pub fn test_chain_result() {
-    let test = || -> Result<int64, str> {
+    let test = || -> Result<int64, *str> {
         let i = result(true)?;
         Ok(i)
     };
     assert(test().unwrap() == 42);
 
-    let test = || -> Result<int64, str> {
+    let test = || -> Result<int64, *str> {
         let i = result(false)?;
         panic("control should never reach here");
         Ok(i)
@@ -170,12 +170,12 @@ pub fn test_option_methods() {
 
 #[test]
 pub fn test_result_methods() {
-    let o = Result::<int64, str>::Ok(123);
+    let o = Result::<int64, *str>::Ok(123);
     assert(o.is_ok());
     assert(o.unwrap() == 123);
     assert(o.unwrap_or(456) == 123);
 
-    let o = Result::<int64, str>::Err("abc");
+    let o = Result::<int64, *str>::Err("abc");
     assert(o.is_err());
     assert(o.unwrap_or(456) == 456);
 }

@@ -50,7 +50,7 @@ pub fn enum_variants_at_module_level() {
     use m;
     use m::*;
     let m_e: m::E = m::A;
-    let e: E = m_e;
+    let mut e: E = m_e;
     e = B;
 }
 

@@ -397,6 +397,11 @@ static void semicolon(struct Lex *lex, char const *where)
                 .span = lex->t.span);
 }
 
+static enum AstMutability parse_mut(struct Lex *lex)
+{
+    return test_next(lex, TK_MUT) ? AST_MUTABLE : AST_IMMUTABLE;
+}
+
 static void add_string_part(struct Lex *lex, struct AstStringList *parts, struct SourceSpan span, IrValue str)
 {
     AstStringList_push(parts, (struct AstStringPart){
@@ -786,6 +791,17 @@ static struct AstPat *compound_pat(struct Lex *lex)
     return NEW_NODE(lex, path_pat, path.span, next_id(lex), path);
 }
 
+static struct AstPat *binding_pat(struct Lex *lex, struct SourceLoc start, enum AstMutability mut, paw_Bool is_ref, enum AstMutability ref_mut)
+{
+    struct AstPath const path = parse_pathexpr(lex);
+    paw_assert(AstSegments_len(path.segments) != 0);
+    if (AstSegments_len(path.segments) > 1)
+        pawErr_generic_error(ENV(lex), lex->modname, span_from(lex, start),
+                "invalid name for variable binding '%s'", ast_print_path(lex->ast, path));
+    return NEW_NODE(lex, binding_pat, span_from(lex, start), next_id(lex),
+            AstSegments_first(path.segments).ident, mut, is_ref, ref_mut);
+}
+
 static struct AstPat *wildcard_pat(struct Lex *lex)
 {
     struct SourceSpan const span = lex->t.span;
@@ -793,20 +809,13 @@ static struct AstPat *wildcard_pat(struct Lex *lex)
     return NEW_NODE(lex, wildcard_pat, span, next_id(lex));
 }
 
-static struct AstPat *ref_pat(struct Lex *lex)
-{
-    struct SourceLoc const start = TOKEN_START(lex->t);
-    skip(lex); // "&" token
-    struct AstPat *referent = pattern(lex);
-    return NEW_NODE(lex, ref_pat, span_from(lex, start), next_id(lex), referent);
-}
-
 static struct AstPat *deref_pat(struct Lex *lex)
 {
     struct SourceLoc const start = TOKEN_START(lex->t);
     skip(lex); // "*" token
+    enum AstMutability const mut = parse_mut(lex);
     struct AstPat *target = pattern(lex);
-    return NEW_NODE(lex, deref_pat, span_from(lex, start), next_id(lex), target);
+    return NEW_NODE(lex, deref_pat, span_from(lex, start), next_id(lex), target, mut);
 }
 
 static struct AstPat *tuple_pat(struct Lex *lex)
@@ -887,12 +896,23 @@ static struct AstPat *alternative_pat(struct Lex *lex)
             return compound_pat(lex);
         case TK_UNDERSCORE:
             return wildcard_pat(lex);
-        case '&':
-            return ref_pat(lex);
         case '*':
             return deref_pat(lex);
         case '(':
             return tuple_pat(lex);
+        case TK_MUT: {
+            struct SourceLoc const start = lex->loc;
+            skip(lex); // skip 'mut'
+            paw_Bool const is_ref = test_next(lex, '&');
+            enum AstMutability const ref_mut = is_ref ? parse_mut(lex) : 0;
+            return binding_pat(lex, start, AST_MUTABLE, is_ref, ref_mut);
+        }
+        case '&': {
+            struct SourceLoc const start = lex->loc;
+            skip(lex); // skip '&'
+            enum AstMutability const ref_mut = parse_mut(lex);
+            return binding_pat(lex, start, AST_IMMUTABLE, PAW_TRUE, ref_mut);
+        }
         default:
             return literal_pat(lex);
     }
@@ -985,9 +1005,9 @@ static struct AstType *parse_projection_type(struct Lex *lex, struct SourceLoc l
 
 static struct AstType *parse_pointer_type(struct Lex *lex, struct SourceLoc start)
 {
-    paw_Bool const is_mut = test_next(lex, TK_MUT);
+    enum AstMutability const mut = parse_mut(lex);
     struct AstType *pointee = parse_type(lex);
-    return NEW_NODE(lex, ref_type, RANGE(start, lex->loc), next_id(lex), pointee, is_mut);
+    return NEW_NODE(lex, ref_type, RANGE(start, lex->loc), next_id(lex), pointee, mut);
 }
 
 static struct AstExpr *block(struct Lex *lex);
@@ -1061,21 +1081,21 @@ static struct AstType *try_parse_type(struct Lex *lex)
             PARSE_ERROR(lex, UnexpectedUnderscore, span);
         return NEW_NODE(lex, infer_type, span, next_id(lex));
     } else if (test_next(lex, '[')) {
-        if (test_next(lex, ']')) {
-            struct AstType *elem = parse_type(lex);
-            return NEW_NODE(lex, slice_type,
-                    RANGE(start, NODE_END(elem)),
-                    next_id(lex), elem);
-        } else {
+        struct AstType *elem = parse_type(lex);
+        if (elem == NULL)
+            PARSE_ERROR(lex, ExpectedType,
+                    .span = span_from(lex, start));
+        if (test_next(lex, ';')) {
             struct AstExpr *length = expect_expr0(lex);
             struct SourceLoc const rbracket = delim_next(lex, ']', '[', start);
-            struct AstType *elem = parse_type(lex);
-            if (elem == NULL)
-                PARSE_ERROR(lex, ExpectedType,
-                        .span = span_from(lex, rbracket));
             return NEW_NODE(lex, array_type,
                     RANGE(start, rbracket),
                     next_id(lex), elem, length);
+        } else {
+            struct SourceLoc const rbracket = delim_next(lex, ']', '[', start);
+            return NEW_NODE(lex, slice_type,
+                    RANGE(start, rbracket),
+                    next_id(lex), elem);
         }
     } else if (test_lcaret_next(lex)) {
         return parse_projection_type(lex, start);
@@ -1133,19 +1153,21 @@ static struct AstType *self_type(struct Lex *lex, struct SourceSpan span)
 
 static struct AstDecl *fn_param_decl(struct Lex *lex)
 {
+    enum AstMutability const mut = parse_mut(lex);
     struct AstIdent const ident = parse_ident_or_underscore(lex);
     struct AstType *tag = expect_type_annotation(lex, "parameter", ident);
     return NEW_NODE(lex, param_decl, merge_spans(ident.span, NODE_SPAN(tag)),
-            next_id(lex), next_did(lex), ident, tag);
+            next_id(lex), next_did(lex), ident, tag, mut);
 }
 
 static struct AstDecl *closure_param_decl(struct Lex *lex)
 {
+    enum AstMutability const mut = parse_mut(lex);
     struct AstIdent const ident = parse_ident_or_underscore(lex);
     struct AstType *tag = type_annotation(lex);
     struct SourceLoc const end = tag != NULL ? NODE_END(tag) : RANGE_END(ident.span);
     return NEW_NODE(lex, param_decl, RANGE(RANGE_START(ident.span), end),
-            next_id(lex), next_did(lex), ident, tag);
+            next_id(lex), next_did(lex), ident, tag, mut);
 }
 
 static struct AstBoundList *parse_generic_bounds(struct Lex *lex)
@@ -1154,6 +1176,7 @@ static struct AstBoundList *parse_generic_bounds(struct Lex *lex)
     struct AstBoundList *bounds = AstBoundList_new(ALLOCATOR_OF(lex->ast));
     do {
         struct AstGenericBound bound;
+        bound.is_maybe = test_next(lex, '?');
         bound.path = parse_pathtype(lex, PAW_TRUE);
         AstBoundList_push(bounds, bound);
     } while (test_next(lex, '+'));
@@ -1219,8 +1242,20 @@ static struct AstExpr *sitem_expr(struct Lex *lex)
 
 DEFINE_LIST_PARSER(sitem, '{', '}', PAW_MAX_FIELDS, "struct items", sitem_expr, AstExprList)
 
+static struct AstExpr *addrof_expr(struct Lex *lex)
+{
+    struct SourceLoc const start = TOKEN_START(lex->t);
+    skip(lex); // "&" token
+    enum AstMutability const mut = parse_mut(lex);
+    struct AstExpr *target = expect_expr(lex, kUnOpPrecedence);
+    return NEW_NODE(lex, addrof_expr, RANGE(start, NODE_END(target)), next_id(lex), target, mut);
+}
+
 static struct AstExpr *unop_expr(struct Lex *lex, enum UnOp op)
 {
+    if (op == UN_ADDROF)
+        return addrof_expr(lex);
+
     struct SourceLoc const start = TOKEN_START(lex->t);
     skip(lex); // unary operator token
     enum UnaryOp const unop = CAST(enum UnaryOp, op); // same order
@@ -1416,14 +1451,15 @@ static struct AstDeclList *fn_parameters(struct Lex *lex, paw_Bool *is_method)
         //
         // Note that only a single "&" can appear before "self".
         struct AstType *tag;
-        paw_Bool const is_shorthand_ptr = test_next(lex, '*');
-        paw_Bool const is_shorthand_mut = is_shorthand_ptr && test_next(lex, TK_MUT);
+        enum AstMutability const mut = parse_mut(lex);
+        paw_Bool const is_ref = test_next(lex, '*');
+        enum AstMutability const ref_mut = is_ref ? parse_mut(lex) : AST_IMMUTABLE;
         struct AstIdent const ident = parse_ident_or_underscore(lex);
-        if ((IS_SELF_VAR(lex, ident) && test(lex, ':') && is_shorthand_ptr)
-                || (!IS_SELF_VAR(lex, ident) && is_shorthand_ptr)) {
+        if ((IS_SELF_VAR(lex, ident) && test(lex, ':') && is_ref)
+                || (!IS_SELF_VAR(lex, ident) && is_ref)) {
             PARSE_ERROR(lex, InvalidSelfPtrShorthand,
                     .span = RANGE(param_start, RANGE_END(ident.span)),
-                    .is_mut = is_shorthand_mut);
+                    .is_mut = ref_mut == AST_MUTABLE);
         }
         if (IS_SELF_VAR(lex, ident)) {
             *is_method = PAW_TRUE;
@@ -1435,12 +1471,12 @@ static struct AstDeclList *fn_parameters(struct Lex *lex, paw_Bool *is_method)
         } else {
             tag = type_annotation(lex);
         }
-        if (is_shorthand_ptr)
-            tag = NEW_NODE(lex, ref_type, RANGE(start, NODE_END(tag)), next_id(lex),
-                    tag, is_shorthand_mut);
+        if (is_ref)
+            tag = NEW_NODE(lex, ref_type, RANGE(start, NODE_END(tag)),
+                    next_id(lex), tag, ref_mut);
 
         struct AstDecl *first = NEW_NODE(lex, param_decl, RANGE(start, NODE_END(tag)),
-                next_id(lex), next_did(lex), ident, tag);
+                next_id(lex), next_did(lex), ident, tag, mut);
         AstDeclList_push(params, first);
         test_next(lex, ',');
     }

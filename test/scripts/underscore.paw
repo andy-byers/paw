@@ -6,7 +6,7 @@ fn underscore_as_parameter_name(_: int64) { }
 pub fn test_scalar() {
     let v: _ = 123;
 
-    let v: _;
+    let mut v: _;
     v = 456;
 }
 
@@ -33,21 +33,21 @@ struct Pair<A, B> {
 #[test]
 pub fn test_adt() {
     let v: Pair<int64, _> = Pair::<_, _>{a: 1, b: "b"};
-    let v: Pair<_, _> = Pair::<_, str>{a: 1, b: "b"};
-    let v: Pair<int64, str> = Pair::<_, _>{a: 1, b: "b"};
+    let v: Pair<_, _> = Pair::<_, *str>{a: 1, b: "b"};
+    let v: Pair<int64, *str> = Pair::<_, _>{a: 1, b: "b"};
     let v: Pair<_, _> = Pair{a: 1, b: "b"};
 
-    let v: Pair<_, _>; 
+    let mut v: Pair<_, _>; 
     v = Pair{a: 1, b: "b"};
 }
 
 #[test]
 pub fn test_tuple() {
     let v: (_, _, _) = ("a", 2, 3.0);
-    let v: (str, _, _) = ("b", 3, 4.0);
-    let v: (str, int64, _) = ("c", 4, 5.0);
+    let v: (*str, _, _) = ("b", 3, 4.0);
+    let v: (*str, int64, _) = ("c", 4, 5.0);
 
-    let v: (_, _, _);
+    let mut v: (_, _, _);
     v = ("d", 5, 6.0);
 }
 

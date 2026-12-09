@@ -642,6 +642,31 @@
         struct Str const *trait; \
         struct Str const *type; \
     ) \
+    X(UnknownTypeSize, ERR_CATEGORY_TYPE, \
+        struct Str const *modname; \
+        struct SourceSpan span; \
+        struct Str const *type; \
+    ) \
+    X(ImmutablePointerWrite, ERR_CATEGORY_TYPE, \
+        struct Str const *modname; \
+        struct SourceSpan span; \
+        struct Str const *type; \
+    ) \
+    X(ImmutableVariableWrite, ERR_CATEGORY_TYPE, \
+        struct Str const *modname; \
+        struct SourceSpan span; \
+        struct Str const *var; \
+    ) \
+    X(MutablePointerFromImmutablePointer, ERR_CATEGORY_TYPE, \
+        struct Str const *modname; \
+        struct SourceSpan span; \
+        struct Str const *type; \
+    ) \
+    X(MutablePointerFromImmutableVariable, ERR_CATEGORY_TYPE, \
+        struct Str const *modname; \
+        struct SourceSpan span; \
+        struct Str const *var; \
+    ) \
     X(MissingBindingInAlternative, ERR_CATEGORY_PATTERN, \
         struct Str const *modname; \
         struct SourceSpan span; \

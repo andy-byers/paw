@@ -5,7 +5,6 @@
 #include "type.h"
 
 #include "common/map.h"
-#include "compiler/error.h"
 #include "compiler/type_folder.h"
 #include "ir/instantiate.h"
 #include "sema/resolver.h"
@@ -17,68 +16,33 @@
 
 #define SPAN_UNUSED (struct SourceSpan){0}
 
-static paw_Bool is_unsized_type(IrType *type)
+static paw_Bool is_dynsized_type(IrType *type)
 {
-    return 0;
     return IrIsSlice(type)
         || IrIsString(type);
 }
 
-paw_Bool ir_is_unsized_type(struct Compiler *C, IrType *type)
+paw_Bool ir_is_dynsized_type(struct Compiler *C, IrType *type)
 {
-    return 0;
-    if (!IrIsAdt(type))
-        return IrIsSlice(type) || IrIsString(type);
-
-    paw_Bool is_unsized = PAW_FALSE;
-    struct IrAdt *t = IrGetAdt(type);
-    struct IrAdtDef const *def = ir_get_adt_def(C, t->did);
-    for (int discr = 0; discr < def->variants->count; ++discr) {
-        IrTypeList *fields = instantiate_variant_fields(C, t, discr);
-        paw_Bool is_unsized_variant = PAW_FALSE;
-        LIST_XFOREACH (fields, IrType *const, p) {
-            if (ir_is_unsized_type(C, *p)) {
-                if (is_unsized_variant)
-                   pawErr_generic_error(ENV(C), SCAN_STR(C, ""), (struct SourceSpan){0},
-                           "only a single unsized type is allowed in an ADT variant");
-            } else if (is_unsized_variant) {
-               pawErr_generic_error(ENV(C), SCAN_STR(C, ""), (struct SourceSpan){0},
-                       "unsized field must be last");
-            }
-        }
-        is_unsized |= is_unsized_variant;
-    }
-    return is_unsized;
+    return IrIsSlice(type) || IrIsString(type);
 }
 
 IrType *ir_remove_indirection(struct Compiler *C, IrType *type)
 {
-    while (IrIsPtr(type)) {
-        IrType *pointee = IrGetPtr(type)->pointee;
-        if (ir_is_unsized_type(C, pointee)) break;
-        type = pointee;
-    }
+    while (IrIsPtr(type))
+        type = ir_deref(type);
     return type;
 }
 
-static void add_deref_chain(struct Compiler *C, IrType *type, IrTypeList *chain)
-{
-    IrTypeList_push(chain, type);
-    while (IrIsPtr(type)) {
-        type = ir_deref(type);
-        IrTypeList_push(chain, type);
-    }
-}
-
-IrTypeList *ir_autoptr_chain(struct Compiler *C, IrType *type)
+IrTypeList *ir_deref_chain(struct Compiler *C, IrType *type)
 {
     IrTypeList *chain = IrTypeList_new(ALLOCATOR_OF(C));
-    IrTypeList_push(chain, type);
-    if (IrIsPtr(type)) {
-        add_deref_chain(C, type, chain);
-    } else {
-        IrTypeList_push(chain, ir_new_ptr(C, type));
+    while (IrIsPtr(type)) {
+        struct IrPtr const *t = IrGetPtr(type);
+        IrTypeList_push(chain, type);
+        type = ir_deref(type);
     }
+    IrTypeList_push(chain, type);
     return chain;
 }
 
@@ -180,11 +144,12 @@ IrType *ir_new_string(struct Compiler *C)
     return t;
 }
 
-IrType *ir_new_ptr(struct Compiler *C, IrType *pointee)
+IrType *ir_new_ptr(struct Compiler *C, IrType *pointee, enum IrMutability mut)
 {
     IrType *t = NEW_NODE(C, IrType);
     t->Ptr_ = (struct IrPtr){
         .kind = kIrPtr,
+        .mut = mut,
         .pointee = pointee,
     };
     return t;
@@ -700,6 +665,41 @@ IrTraitList *ir_get_trait_bounds(struct Compiler *C, DeclId did)
     return p != NULL ? *p : NULL;
 }
 
+void ir_set_adjustments(struct Compiler *C, NodeId id, struct IrAdjustments ads)
+{
+    IrAdjustmentMap *map = C->ir_adjustments;
+    struct IrAdjustments *p = IrAdjustmentMap_get(map, id);
+    if (p == NULL) {
+        IrAdjustmentMap_insert(map, id, ads);
+    } else {
+        *p = ads;
+    }
+}
+
+struct IrAdjustments ir_adjustments_for(struct Compiler *C, NodeId id)
+{
+    struct IrAdjustments ads;
+    IrAdjustmentMap *map = C->ir_adjustments;
+    struct IrAdjustments const *p = IrAdjustmentMap_get(map, id);
+    if (p == NULL) {
+        ads = (struct IrAdjustments){0};
+        IrAdjustmentMap_insert(map, id, ads);
+    } else {
+        ads = *p;
+    }
+    return ads;
+}
+
+IrType *ir_apply_adjustments(struct Compiler *C, IrType *type, struct IrAdjustments ads)
+{
+    for (int i = 0; i < ads.num_derefs; ++i)
+        type = ir_deref(type);
+    if (ads.has_ref)
+        type = ir_new_ptr(C, type, ads.ref_mut);
+    return type;
+}
+
+
 void ir_set_generic_args(struct Compiler *C, DeclId did, IrGenericArgs *types)
 {
     paw_Bool const exists = IrGenericTypes_insert(C->ir_generic_args, did, types);
@@ -1147,6 +1147,41 @@ paw_Bool ir_arg_equals(IrGenericArg a, IrGenericArg b)
         : ir_const_equals(IrGenericArg_get_const(a), IrGenericArg_get_const(b));
 }
 
+static paw_Bool is_adt_sized(struct Compiler *C, struct IrAdt const *t)
+{
+    struct IrAdtDef const *def = ir_get_adt_def(C, t->did);
+    return def->is_sized;
+}
+
+static paw_Bool has_sized_bound(struct Compiler *C, DeclId did)
+{
+    DeclId const sized = C->core_traits[CORE_TRAIT_SIZED];
+    IrTraitList *bounds = ir_get_trait_bounds(C, did);
+
+    LIST_XFOREACH (bounds, IrTrait *const, p) {
+        if (P_ID_EQUALS((*p)->did, sized))
+           return PAW_TRUE;
+    }
+    return PAW_FALSE;
+}
+
+paw_Bool ir_is_sized(struct Compiler *C, IrType *type)
+{
+    switch (IR_KINDOF(type)) {
+        case kIrAdt:
+            return is_adt_sized(C, IrGetAdt(type));
+        case kIrString:
+        case kIrSlice:
+            return PAW_FALSE;
+        case kIrProjection:
+        case kIrGeneric:
+            return has_sized_bound(C, IR_TYPE_DID(type));
+        default:
+            paw_assert(!IrIsInfer(type));
+            return PAW_TRUE;
+    }
+}
+
 IrType *ir_get_custom_drop_type(struct Compiler *C, IrType *type)
 {
     DeclId const drop_did = C->core_traits[CORE_TRAIT_DROP];
@@ -1211,7 +1246,7 @@ IrType *ir_materialize_drop_type(struct Compiler *C, IrType *type)
 
     IrParams *params = IrParams_new(ALLOCATOR_OF(C));
     IrParams_push(params, (struct IrParam){
-                .type = ir_new_ptr(C, type),
+                .type = ir_new_ptr(C, type, IR_MUTABLE),
                 .name = SCAN_STR(C, "self"),
             });
     struct IrFnDef *fn = ir_new_fn_def(C, next_did(C),
@@ -1432,7 +1467,7 @@ static IrGenericArgs *cannonicalize_args(struct Compiler *C, IrGenericArgs const
 
 static IrType *cannonicalize_type(struct Compiler *C, IrType *type)
 {
-    type = ir_remove_indirection(C, type);
+//    type = ir_remove_indirection(C, type);
     switch (IR_KINDOF(type)) {
         case kIrAdt: {
             struct IrAdt const *t = IrGetAdt(type);
@@ -1470,8 +1505,10 @@ static IrType *cannonicalize_type(struct Compiler *C, IrType *type)
             return ir_new_never(C);
         case kIrSlice:
             return ir_new_slice(C, ir_new_never(C));
-        case kIrPtr:
-            return ir_new_ptr(C, ir_new_never(C));
+        case kIrPtr: {
+            struct IrPtr const *t = IrGetPtr(type);
+            return ir_new_ptr(C, ir_new_never(C), t->mut);
+        }
         default:
             return type;
     }
@@ -1696,24 +1733,27 @@ static void print_type(struct Printer *P, IrType *type)
             PRINT_LITERAL(P, "str");
             break;
         case kIrPtr: {
-            struct IrPtr *ptr = IrGetPtr(type);
+            struct IrPtr const *p = IrGetPtr(type);
             PRINT_CHAR(P, '*');
-            print_type(P, ptr->pointee);
+            if (p->mut == IR_MUTABLE)
+                PRINT_LITERAL(P, "mut ");
+            print_type(P, p->pointee);
             break;
         }
         case kIrSlice: {
             struct IrSlice *t = IrGetSlice(type);
             PRINT_CHAR(P, '[');
-            PRINT_CHAR(P, ']');
             print_type(P, t->type);
+            PRINT_CHAR(P, ']');
             break;
         }
         case kIrArray: {
             struct IrArray *arr = IrGetArray(type);
             PRINT_CHAR(P, '[');
+            print_type(P, arr->type);
+            PRINT_LITERAL(P, "; ");
             print_const(P, arr->length);
             PRINT_CHAR(P, ']');
-            print_type(P, arr->type);
             break;
         }
         case kIrTuple: {
@@ -1832,8 +1872,10 @@ static void print_value(struct Printer *P, IrValue value, IrType *type)
         lib_add_int(ENV(P), P->buf, value.i64);
     } else if (IrIsFloat(type)) {
         lib_add_float(ENV(P), P->buf, value.f64);
-    } else if (IrIsString(type)) {
-        L_ADD_STRING(ENV(P), P->buf, value.s);
+    } else if (IrIsPtr(type)) {
+        struct IrType *pointee = ir_deref(type);
+        if (IrIsString(pointee))
+            L_ADD_STRING(ENV(P), P->buf, value.s);
     } else if (IrIsArray(type)) {
         struct IrArray const *ty = IrGetArray(type);
         struct Tuple const *t = value.t;

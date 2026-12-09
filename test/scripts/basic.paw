@@ -14,7 +14,7 @@ pub fn function_syntax
 #[test]
 pub fn test_syntax() 
 {
-    let x: int64 = 0;
+    let mut x: int64 = 0;
     {;;;};;;{};;;
     {; x = 1; assert(x == 1);};
     x = x

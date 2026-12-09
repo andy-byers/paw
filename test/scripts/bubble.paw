@@ -3,9 +3,9 @@
 use list::List;
 
 fn random(n: usize) -> List<usize> {
-    let a = List::new();
-    let x = n;
-    while a.len() < n {
+    let mut a = List::new();
+    let mut x = n;
+    for i in 0..n {
         x = (140_671_485 * x + 12_820_163) % 16_777_216;
         a.push(x);
     }
@@ -13,24 +13,22 @@ fn random(n: usize) -> List<usize> {
 }
 
 fn bubble(n: usize) -> List<usize> {
-    let a = random(n);
+    let mut a = random(n);
     while true {
-        let swapped = false;
-        let i = 1;
-        while i < n {
+        let mut swapped = false;
+        for i in 1..n {
             if a[i] < a[i - 1] {
                 let t = a[i];
                 a[i] = a[i - 1];
                 a[i - 1] = t;
                 swapped = true;
             }
-            i = i + 1;
         }
         if !swapped {
             break;
         }
     }
-    return a;
+    a
 }
 
 
@@ -43,18 +41,21 @@ pub fn test() {
 }
 
 
-use io;
-
 pub fn main() {
-//    let n = if #args > 1 {
-//        args[1].parse_int().unwrap()
-//    } else {
-//        500
-//    };
+    use io;
+    use os;
 
-    let n = 500;
-//    io::println("calling bubble(\{n})");
+    let args = os::args();
+    let n = if args.len() > 1 {
+        use ptr::strlen;
+        let arg = str::from_raw_parts(args[1], strlen(args[1]));
+        arg.parse_int().unwrap() as usize
+    } else {
+        500
+    };
+
+    io::println(&f"Calling bubble(\{n})...".unwrap());
     bubble(n);
 
-    io::println("finished");
+    io::println("Finished");
 }

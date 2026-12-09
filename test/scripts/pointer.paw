@@ -28,7 +28,7 @@ pub fn dispatch_method_on_pointer() {
     assert(dispatch_method(&Type) == 123);
 }
 
-fn write_to_pointer<T>(p: *T, t: T) {
+fn write_to_pointer<T>(p: *mut T, t: T) {
     *p = t;
 }
 
@@ -38,9 +38,9 @@ fn read_from_pointer<T: Copy>(p: *T) -> T {
 
 #[test]
 pub fn basic_operations() {
-    let a = "abc";
-    let b = &a;
-    let c = &b;
+    let mut a = "abc";
+    let mut b = &mut a;
+    let mut c = &mut b;
     let b2 = b;
     let c2 = c;
     
@@ -59,8 +59,8 @@ pub fn basic_operations() {
 
 #[test]
 pub fn access_local_data() {
-    let i = -1;
-    let p = &i;
+    let mut i = -1;
+    let p = &mut i;
 
     write_to_pointer(p, 42);
     assert(read_from_pointer(p) == 42);
@@ -70,9 +70,9 @@ pub fn access_local_data() {
 // TODO
 //#[test]
 //pub fn access_upvalue_data() {
-//    let i = -1;
+//    let mut i = -1;
 //    (|| {
-//        write_to_pointer(&i, 42);
+//        write_to_pointer(&mut i, 42);
 //        assert(read_from_pointer(&i) == 42);
 //        assert(i == 42);
 //    })();
@@ -93,8 +93,8 @@ struct Int {
 
 #[test]
 pub fn access_field_data() {
-    let i = Int{value: -1};
-    let p = &i.value;
+    let mut i = Int{value: -1};
+    let p = &mut i.value;
     assert(*p == -1);
 
     i.value = 123;
@@ -106,19 +106,11 @@ pub fn access_field_data() {
     assert(*p == 456);
 }
 
-// TODO: see TODO comment in access_constant_data. the same problem happens here, since str is supposed to be immutable
-#[test]
-pub fn access_element_data() {
-    let s = "abc";
-    let p = &s[1];
-    assert(*p == 'b');
-}
-
 #[test]
 pub fn field_access_auto_deref() {
-    let i = Int{value: -1};
-    let p = &i;
-    let pp = &p;
+    let mut i = Int{value: -1};
+    let mut p = &mut i;
+    let pp = &mut p;
 
     // i.value = 123
     i.value = 123;

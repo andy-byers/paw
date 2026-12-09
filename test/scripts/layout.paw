@@ -20,7 +20,7 @@ struct Trio<X, Y, Z> {
 
 #[test]
 pub fn test_struct() {
-    let b = Trio{
+    let mut b = Trio{
         x: 1,
         y: 2,
         z: 3,
@@ -41,7 +41,7 @@ pub fn test_struct() {
 
 #[test]
 pub fn test_value() {
-    let v = (1, 2, 3);
+    let mut v = (1, 2, 3);
 
     assert(v.0 == 1);
     assert(v.1 == 2);
@@ -63,7 +63,7 @@ pub fn test_value() {
 
 #[test]
 pub fn test_value_in_value() {
-    let vv = (1, (2, 3), 4);
+    let mut vv = (1, (2, 3), 4);
 
     assert(vv.0 == 1);
     assert(vv.1.0 == 2);
@@ -90,7 +90,7 @@ pub fn test_value_in_value() {
 
 #[test]
 pub fn test_value_in_struct() {
-    let vb = Trio{
+    let mut vb = Trio{
         x: 1,
         y: (2, 3),
         z: 4,
@@ -121,7 +121,7 @@ pub fn test_value_in_struct() {
 
 #[test]
 pub fn test_value_in_value_in_struct() {
-    let vvb = Trio{
+    let mut vvb = Trio{
         x: 1,
         y: (2, (3, 4), 5),
         z: 6,
@@ -169,7 +169,7 @@ pub fn test_value_in_value_in_struct() {
 
 #[test]
 pub fn test_value_in_struct_in_value_in_struct() {
-    let vbvb = Trio{
+    let mut vbvb = Trio{
         x: 1,
         y: (
             2, 
@@ -258,7 +258,7 @@ pub fn test_value_in_struct_in_value_in_struct() {
 
 #[test]
 pub fn test_array() {
-    let vb = [
+    let mut vb = [
         1, 
         2,
         3, 
@@ -283,7 +283,7 @@ pub fn test_array() {
 
 #[test]
 pub fn test_value_in_array() {
-    let vc = [
+    let mut vc = [
         (1, 2),
         (3, 4),
     ];
@@ -314,7 +314,7 @@ pub fn test_value_in_array() {
 
 #[test]
 pub fn test_value_in_value_in_array() {
-    let vvc = [
+    let mut vvc = [
         (1, (2, 3), 4),
         (5, (6, 7), 8),
     ];
@@ -373,7 +373,7 @@ pub fn test_value_in_value_in_array() {
 
 #[test]
 pub fn test_value_in_struct_in_array() {
-    let vbc = [
+    let mut vbc = [
         Pair{y: (2, 3), x: (1,)},
         Pair{y: (5, 6), x: (4,)},
     ];
@@ -424,7 +424,7 @@ pub fn test_value_in_struct_in_array() {
 
 #[test]
 pub fn test_array_in_value() {
-    let cv = (
+    let mut cv = (
         [1, 2],
         [3, 4],
     );    
@@ -455,7 +455,7 @@ pub fn test_array_in_value() {
 
 #[test]
 pub fn test_array_in_value_in_value() {
-    let cvv = (
+    let mut cvv = (
         ([1, 2], [3]),
         ([4], [5]),
     );    
@@ -501,7 +501,7 @@ pub fn test_array_in_value_in_value() {
 
 #[test]
 pub fn test_array_in_value_in_struct() {
-    let cvv = Pair{
+    let mut cvv = Pair{
         x: ([1, 2], [3]),
         y: ([4], [5]),
     };    
@@ -547,7 +547,7 @@ pub fn test_array_in_value_in_struct() {
 
 #[test]
 pub fn test_array_in_struct() {
-    let cb = Pair {
+    let mut cb = Pair {
         x: [1, 2],
         y: [3, 4],
     };    
@@ -578,7 +578,7 @@ pub fn test_array_in_struct() {
 
 //#[test]
 //pub fn test_range_getter() {
-//    let c = [
+//    let mut c = [
 //        (1, 2, 3),
 //        (4, 5, 6),
 //        (7, 8, 9),
@@ -597,7 +597,7 @@ pub fn test_array_in_struct() {
 //
 //#[test]
 //pub fn test_range_setter() {
-//    let c = [
+//    let mut c = [
 //        (1, 2),
 //        (3, 4),
 //        (5, 6),
@@ -605,7 +605,7 @@ pub fn test_array_in_struct() {
 //        (9, 0),
 //    ];
 //
-//    let check_eq = |a: [(int64, int64)], b: [(int64, int64)]| {
+//    let mut check_eq = |a: [(int64, int64)], b: [(int64, int64)]| {
 //        assert(#a == #b);
 //        for i in 0..#a {
 //            assert(a[i].0 == b[i].0);
@@ -639,9 +639,9 @@ fn match_enum(e: Enum<int64>) -> int64 {
 
 #[test]
 pub fn test_enum() {
-    let a = Enum::<int64>::First;
-    let b = Enum::<int64>::Second(123);
-    let c = Enum::<int64>::Third((456, 789));
+    let mut a = Enum::<int64>::First;
+    let mut b = Enum::<int64>::Second(123);
+    let mut c = Enum::<int64>::Third((456, 789));
 
     assert(match_enum(Enum::First) == 1);
     assert(match_enum(Enum::Second(2)) == 2);
@@ -649,16 +649,16 @@ pub fn test_enum() {
 }
 
 struct Struct {
-    pub x: (int64, [1]Option<*Struct>),
+    pub x: (int64, [Option<*Struct>; 1]),
 }
 
 #[test]
 pub fn test_misc() {
-    let s = Struct{x: (1, [None])}; 
+    let mut s = Struct{x: (1, [None])}; 
     assert(s.x.0 == 1);
     assert(s.x.1[0].is_none());
 
-    let inner = Struct{x: (2, [None])};
+    let mut inner = Struct{x: (2, [None])};
     s.x.1[0] = Some(&inner);
     assert(s.x.0 == 1);
     assert(s.x.1[0].unwrap().x.0 == 2);
@@ -666,8 +666,8 @@ pub fn test_misc() {
 }
 
 struct SpecialCase1 {
-    pub string: str,
-    pub array: [1]int64,
+    pub string: *str,
+    pub array: [int64; 1],
 }
 
 #[test]
@@ -727,7 +727,7 @@ pub fn test_special_case_3() {
 
 enum ZeroOrTwo {
     Zero,
-    Two(str, str),
+    Two(*str, *str),
 }
 
 #[test]
@@ -741,8 +741,8 @@ pub fn test_enum_special_case_1() {
 }
 
 enum OneOrTwo {
-    One(str),
-    Two(str, str),
+    One(*str),
+    Two(*str, *str),
 }
 
 #[test]
@@ -765,7 +765,7 @@ fn id<T>(t: T) -> T { t }
 
 #[test]
 pub fn test_empty_struct() {
-    let e = Empty;
+    let mut e = Empty;
     e.method();
 
     e = id(e);
@@ -819,10 +819,10 @@ pub fn test_move_to_outer_stack_4() {
 
 #[test]
 pub fn array_literals() {
-    let a: [0]int64 = [];
-    let b: [1]int32 = [1];
-    let c: [2]int16 = [2, 3];
-    let d: [3]_ = [4, 5, 6_i8];
+    let a: [int64; 0] = [];
+    let b: [int32; 1] = [1];
+    let c: [int16; 2] = [2, 3];
+    let d: [_; 3] = [4, 5, 6_i8];
     let e = [7, 8, 9, 10];
 }
 

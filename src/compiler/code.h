@@ -31,7 +31,6 @@ enum UnaryOp {
     UNARY_NOT,
     UNARY_BITNOT,
     UNARY_DEREF,
-    UNARY_ADDROF,
 };
 
 // ORDER BinaryOp
@@ -95,11 +94,14 @@ enum BuiltinKind {
 };
 
 enum CoreTrait {
+    CORE_TRAIT_SIZED,
     CORE_TRAIT_COPY,
+    CORE_TRAIT_CLONE,
     CORE_TRAIT_DROP,
     CORE_TRAIT_DEFAULT,
     CORE_TRAIT_HASH,
     CORE_TRAIT_INDEX,
+    CORE_TRAIT_INDEX_MUT,
     CORE_TRAIT_FROM,
     CORE_TRAIT_INTO,
     CORE_TRAIT_NEG,

@@ -15,7 +15,7 @@ use string_builder::Builder as StringBuilder;
 
 
 pub trait Display {
-    fn fmt(*self, f: *Formatter) -> Result<()>;
+    fn fmt(*self, f: *mut Formatter) -> Result<()>;
 }
 
 
@@ -52,18 +52,18 @@ impl Formatter {
         Self{b: StringBuilder::new()}
     }
 
-    pub fn write<I: IntoIterator<Item = *char>>(*self, iter: I) -> Result<()> {
+    pub fn write<I: IntoIterator<Item = *char>>(*mut self, iter: I) -> Result<()> {
         for p in iter { 
             self.write_char(*p)?; 
         }
         Ok(())
     }
 
-    pub fn write_slice(*self, values: []char) -> Result<()> {
+    pub fn write_slice(*mut self, values: *[char]) -> Result<()> {
         Ok(self.b.append_slice(values)?)
     }
 
-    pub fn write_char(*self, value: char) -> Result<()> {
+    pub fn write_char(*mut self, value: char) -> Result<()> {
         Ok(self.b.append_char(value)?)
     }
 
@@ -78,36 +78,36 @@ fn write_float_to(value: float64, precision: int32, output: *char, output_len: u
 
 
 impl Display for char {
-    fn fmt(*self, f: *Formatter) -> Result<()> {
+    fn fmt(*self, f: *mut Formatter) -> Result<()> {
         f.write_char(*self)
     }
 } 
 
 impl Display for uint8 {
-    fn fmt(*self, f: *Formatter) -> Result<()> {
+    fn fmt(*self, f: *mut Formatter) -> Result<()> {
         (*self as uint64).fmt(f)
     }
 } 
 
 impl Display for uint16 {
-    fn fmt(*self, f: *Formatter) -> Result<()> {
+    fn fmt(*self, f: *mut Formatter) -> Result<()> {
         (*self as uint64).fmt(f)
     }
 } 
 
 impl Display for uint32 {
-    fn fmt(*self, f: *Formatter) -> Result<()> {
+    fn fmt(*self, f: *mut Formatter) -> Result<()> {
         (*self as uint64).fmt(f)
     }
 } 
 
 impl Display for uint64 {
-    fn fmt(*self, f: *Formatter) -> Result<()> {
-        let temp = array::zeros::<32, char>();
+    fn fmt(*self, f: *mut Formatter) -> Result<()> {
+        let mut temp = array::zeros::<32, char>();
         let end = temp.len();
-        let idx = end - 1;
+        let mut idx = end - 1;
 
-        let u = *self;
+        let mut u = *self;
         let FIRST_DIGIT: uint64 = '0' as uint64;
         loop {
             temp[idx] = (u % 10 + FIRST_DIGIT) as char;
@@ -124,31 +124,31 @@ impl Display for uint64 {
 } 
 
 impl Display for usize {
-    fn fmt(*self, f: *Formatter) -> Result<()> {
+    fn fmt(*self, f: *mut Formatter) -> Result<()> {
         (*self as uint64).fmt(f)
     }
 } 
 
 impl Display for int8 {
-    fn fmt(*self, f: *Formatter) -> Result<()> {
+    fn fmt(*self, f: *mut Formatter) -> Result<()> {
         (*self as int64).fmt(f)
     }
 } 
 
 impl Display for int16 {
-    fn fmt(*self, f: *Formatter) -> Result<()> {
+    fn fmt(*self, f: *mut Formatter) -> Result<()> {
         (*self as int64).fmt(f)
     }
 } 
 
 impl Display for int32 {
-    fn fmt(*self, f: *Formatter) -> Result<()> {
+    fn fmt(*self, f: *mut Formatter) -> Result<()> {
         (*self as int64).fmt(f)
     }
 } 
 
 impl Display for int64 {
-    fn fmt(*self, f: *Formatter) -> Result<()> {
+    fn fmt(*self, f: *mut Formatter) -> Result<()> {
         let value = *self;
         let u = if value == INT64_MIN {
             return f.write("-9223372036854775808");    
@@ -163,20 +163,20 @@ impl Display for int64 {
 } 
 
 impl Display for isize {
-    fn fmt(*self, f: *Formatter) -> Result<()> {
+    fn fmt(*self, f: *mut Formatter) -> Result<()> {
         (*self as int64).fmt(f)
     }
 } 
 
 
 impl Display for float32 {
-    fn fmt(*self, f: *Formatter) -> Result<()> {
+    fn fmt(*self, f: *mut Formatter) -> Result<()> {
         (*self as float64).fmt(f)
     }
 } 
 
 impl Display for float64 {
-    fn fmt(*self, f: *Formatter) -> Result<()> {
+    fn fmt(*self, f: *mut Formatter) -> Result<()> {
         let temp = array::zeros::<64, char>();
         let len = write_float_to(*self, 17, &temp[0], temp.len());
         f.write_slice(slice::from_raw_parts(&temp[0], len))
@@ -184,8 +184,14 @@ impl Display for float64 {
 } 
 
 impl Display for str {
-    fn fmt(*self, f: *Formatter) -> Result<()> {
-        f.write_slice(self.to_slice())
+    fn fmt(*self, f: *mut Formatter) -> Result<()> {
+        f.write_slice(self.as_slice())
+    }
+} 
+
+impl Display for *str {
+    fn fmt(*self, f: *mut Formatter) -> Result<()> {
+        f.write_slice(self.as_slice())
     }
 } 
 

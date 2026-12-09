@@ -2,7 +2,7 @@
 
 #[test]
 pub fn tuple_constructor() {
-    let v = 1;
+    let mut v = 1;
     let t = (v, v = 2, v);
     assert(t.0 == 1);
     assert(t.2 == 2);
@@ -10,7 +10,7 @@ pub fn tuple_constructor() {
 
 #[test]
 pub fn nested_tuple_constructor() {
-    let v = (0, 1);
+    let mut v = (0, 1);
     let t = (v, v.1 = 2, v);
     assert(t.0.1 == 1);
     assert(t.2.1 == 2);
@@ -24,7 +24,7 @@ struct Struct<X, Y, Z> {
 
 #[test]
 pub fn struct_constructor() {
-    let v = 1;
+    let mut v = 1;
     // Note that the fields of a struct literal are evaluated in the
     // order of the fields in the struct definition ("x", "y", then
     // "z" here).
@@ -43,7 +43,7 @@ enum Enum<X, Y, Z> {
 
 #[test]
 pub fn variant_constructor() {
-    let v = 1;
+    let mut v = 1;
     match Enum::Variant(v, v = 2, v) {
         Enum::Variant(x, _, z) => {
             assert(x == 1);
@@ -55,7 +55,7 @@ pub fn variant_constructor() {
 
 #[test]
 pub fn array_constructor() {
-    let v = 1;
+    let mut v = 1;
     let t = [(v, ()), (12, v = 2), (v, ())];
     assert(t[0].0 == 1);
     assert(t[1].0 == 12);

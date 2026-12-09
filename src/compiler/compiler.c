@@ -454,8 +454,10 @@ void pawP_startup(paw_Env *P, struct Compiler *C, struct DynamicMem *dm, Str con
     C->ir_generic_args = IrGenericTypes_new(ALLOCATOR_OF(C));
     C->ir_decl_args = IrDeclArgs_new(ALLOCATOR_OF(C));
     C->ir_trait_bounds = IrTraitBounds_new(ALLOCATOR_OF(C));
+    C->ir_adjustments = IrAdjustmentMap_new(ALLOCATOR_OF(C));
     C->ir_assoc_items = IrAssocItemMap_new(ALLOCATOR_OF(C));
     C->ir_constraints = IrConstraintsMap_new(ALLOCATOR_OF(C));
+    C->ir_predicates = IrConstraintsMap_new(ALLOCATOR_OF(C));
     C->pending_constants = IrPendingConstants_new(ALLOCATOR_OF(C));
     C->resolved_constants = IrResolvedConstants_new(ALLOCATOR_OF(C));
     C->const_obligations = IrObligations_new(ALLOCATOR_OF(C));

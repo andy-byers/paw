@@ -4,23 +4,23 @@ use array;
 use list::List;
 
 pub fn nq_solve(n: usize) -> usize {
-	let a = List::<int32>::new();
-	let l = List::<int32>::new();
-	let c = List::<int32>::new();
-	let r = List::<int32>::new();
+	let mut a = List::<int32>::new();
+	let mut l = List::<int32>::new();
+	let mut c = List::<int32>::new();
+	let mut r = List::<int32>::new();
     for i in 0..n {
         a.push(-1).unwrap();
         l.push(0).unwrap();
         c.push(0).unwrap();
         r.push(0).unwrap();
     }
-	let m = 0;
 	let y0 = (1 << n as int32) - 1;
-	let k = 0;
+	let mut m = 0;
+	let mut k = 0;
 	loop {
 		let y = (l[k] | c[k] | r[k]) & y0;
 		if (y ^ y0) >> (a[k] + 1) != 0 {
-			let i = a[k] + 1;
+			let mut i = a[k] + 1;
 			while i < n as int32 && (y & (1<<i)) != 0 {
 				i += 1;
 			}

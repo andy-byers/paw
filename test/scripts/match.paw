@@ -112,7 +112,7 @@ pub fn test_struct_bindings() {
 enum Flat {A, B, C, D}
 
 fn check_single_arm_flat(value: Flat, ret: bool) -> int64 {
-    let result = -1;
+    let mut result = -1;
     match value {
         Flat::A => {result = 1;},
         Flat::B => {result = 2; if ret {return result;}},
@@ -142,7 +142,7 @@ enum Nested {
 }
 
 fn check_single_arm_nested(value: Nested, ret: bool) -> int64 {
-    let result = -1;
+    let mut result = -1;
     match value {
         Nested::Zero => {result = 1; if ret {return result;}},
         Nested::One(Flat::A) => {result = 2; if ret {return result;}},
@@ -160,7 +160,7 @@ fn check_single_arm_nested(value: Nested, ret: bool) -> int64 {
 pub fn test_single_arm_nested() {
     let check = check_single_arm_nested;
 
-    let i = 0;
+    let mut i = 0;
     while i < 2 {
         let b = i as bool;
         assert(check(Nested::Zero, b) == 1);

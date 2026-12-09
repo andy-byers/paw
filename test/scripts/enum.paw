@@ -11,10 +11,10 @@ enum Unit2 {
 
 #[test]
 pub fn test_unit_enum() {
-    let e = Unit::X;
+    let mut e = Unit::X;
     e = Unit::X;
 
-    let e = Unit2::X;
+    let mut e = Unit2::X;
     e = Unit2::Y;
 }
 
@@ -30,7 +30,7 @@ fn move_data_enum(e: Data) -> Data {
 
 #[test]
 pub fn test_data_enum() {
-    let e = Data::X;
+    let mut e = Data::X;
     e = Data::Y(42);
 
     let e = move_data_enum(Data::X);

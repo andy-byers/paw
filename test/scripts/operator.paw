@@ -47,7 +47,7 @@ fn check_cmpf(a: float64, b: float64) {
     assert(b > a);
 }
 
-fn check_cmps(a: str, b: str) {
+fn check_cmps(a: *str, b: *str) {
     assert(a == a);
     assert(a != b);
     assert(a <= a);
@@ -103,55 +103,55 @@ fn ten() -> int64 {10}
 
 #[test]
 pub fn test_operator_assignment() {
-    let v = ten();
+    let mut v = ten();
     v += 1;
     assert(v == 11);
 
-    let v = ten();
+    let mut v = ten();
     v -= 4;
     assert(v == 6);
 
-    let v = ten();
+    let mut v = ten();
     v *= 10;
     assert(v == 100);
 
-    let v = ten();
+    let mut v = ten();
     v /= -5;
     assert(v == -2);
 
-    let v = ten();
+    let mut v = ten();
     v %= 3;
     assert(v == 1);
 
-    let v = ten();
+    let mut v = ten();
     v &= 1;
     assert(v == 0);
 
-    let v = ten();
+    let mut v = ten();
     v |= 1;
     assert(v == 11);
 
-    let v = ten();
+    let mut v = ten();
     v ^= 10;
     assert(v == 0);
 
-    let v = ten();
+    let mut v = ten();
     v <<= 1;
     assert(v == 20);
 
-    let v = ten();
+    let mut v = ten();
     v >>= 1;
     assert(v == 5);
 }
 
 // prevent constant folding
-fn nested_ten() -> [1](int64,) {
+fn nested_ten() -> [(int64,); 1] {
     [(10,)]
 }
 
 #[test]
 pub fn test_operator_assignment_projections() {
-    let v = nested_ten();
+    let mut v = nested_ten();
     v[0].0 += 101;
     assert(v[0].0 == 111);
 }

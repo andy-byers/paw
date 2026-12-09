@@ -10,10 +10,10 @@ pub struct DebugIter<I> {
 
 impl<I: Iterator<Item = T>, T: fmt::Display> Iterator for DebugIter<I> {
     type Item = T;
-    fn next(*self) -> Option<T> {
+    fn next(*mut self) -> Option<T> {
         match self.iter.next() {
             Some(value) => {
-                io::println(f"[\{self.index}] = `\{value}`".unwrap());
+                io::println(&f"[\{self.index}] = `\{value}`".unwrap());
                 self.index += 1;
                 Some(value)
             },
@@ -29,6 +29,6 @@ pub fn debug_iter<I: IntoIterator<Item = T>, T: fmt::Display>(iter: I) -> DebugI
 #[test]
 pub fn test() {
     for v in debug_iter(["first", "second", "third"]) {
-        io::println(f"value = \{v}".unwrap());
+        io::println(&f"value = \{v}".unwrap());
     }
 }

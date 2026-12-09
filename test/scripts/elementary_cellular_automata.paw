@@ -24,12 +24,12 @@ pub fn eca(num: int64, rows: usize, cols: usize) -> mem::Result<String> {
         "▀", "▛", "▜", "█",
     ];    
 
-    let rule = List::new();
+    let mut rule = List::new();
     for i in 0..8 {
         rule.push((num >> i) & 1);
     }
 
-    let grid = List::new();
+    let mut grid = List::new();
     while grid.len() < cols {
         grid.push(OFF)?;
     }
@@ -47,7 +47,7 @@ pub fn eca(num: int64, rows: usize, cols: usize) -> mem::Result<String> {
         }
     }
 
-    let b = string_builder::Builder::new();
+    let mut b = string_builder::Builder::new();
     for i in 0..rows/2 {
         for j in 0..cols/2 {
             let (r, c) = (i * 2, j * 2);
@@ -59,9 +59,9 @@ pub fn eca(num: int64, rows: usize, cols: usize) -> mem::Result<String> {
             let uL = grid[upper] << 2;
             let ur = grid[upper + 1] << 3;
 
-            let index = (LL + Lr + uL + ur) as usize;
+            let mut index = (LL + Lr + uL + ur) as usize;
             if INVERT_COLORS { index = charset.len() - index - 1; }
-            b.append(charset[index])?;
+            for p in charset[index] { b.append_char(*p)?; }
         }
         b.append_char('\n')?;
     }
@@ -72,7 +72,7 @@ pub fn eca(num: int64, rows: usize, cols: usize) -> mem::Result<String> {
 #[test]
 pub fn test() {
     let result = eca(110, 96, 160).unwrap();
-    io::println(result);
+    io::println(&result);
 }
 
 
@@ -81,8 +81,9 @@ use os;
 pub fn main() {
     let args = os::args();
     let num = if args.len() >= 2 {
-        110
-//        args[1].parse_int().unwrap()
+        use ptr::strlen;
+        let arg = str::from_raw_parts(args[1], strlen(args[1]));
+        arg.parse_int().unwrap()
     } else {
         110
     };
@@ -102,7 +103,7 @@ pub fn main() {
     };
 
     match eca(num, rows, cols) {
-        Ok(result) => io::print(result),
-        Err(error) => io::println("not enough memory"),
+        Ok(result) => io::print(&result).unwrap(),
+        Err(error) => io::println("not enough memory").unwrap(),
     }
 }

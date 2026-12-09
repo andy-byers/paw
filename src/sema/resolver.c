@@ -26,6 +26,7 @@ struct Symbol {
     struct AstIdent ident;
     NodeId const_ctx;
     NodeId id;
+    paw_Bool is_param;
 };
 
 enum ResultKind {
@@ -41,6 +42,7 @@ struct LookupResult {
 
     // extra info for variables
     struct {
+        paw_Bool is_param;
         int index;
     } var;
 };
@@ -109,6 +111,12 @@ static struct Scope enclosing_scope(struct Resolver *R)
 static void set_result(struct Resolver *R, NodeId id, NodeId result, enum ResolvedKind kind)
 {
     struct ResolvedSegment const resolved = {.id = result, .kind = kind};
+    SegmentTable_insert(R->segtab, id, resolved);
+}
+
+static void set_local_result(struct Resolver *R, NodeId id, NodeId result, enum ResolvedKind kind, paw_Bool is_param)
+{
+    struct ResolvedSegment const resolved = {.var.id = result, .kind = kind, .var.is_param = is_param};
     SegmentTable_insert(R->segtab, id, resolved);
 }
 
@@ -190,8 +198,12 @@ static void maybe_store_core_item(struct Resolver *R, NodeId module_id, Str cons
 static void maybe_store_core_trait(struct Resolver *R, NodeId module_id, Str const *name, DeclId did, NodeId id)
 {
     if (is_core_module(R, ast_get_node(R->ast, module_id))) {
-        if (pawS_eq(name, SCAN_STR(R->C, "Copy"))) {
+        if (pawS_eq(name, SCAN_STR(R->C, "Sized"))) {
+            R->C->core_traits[CORE_TRAIT_SIZED] = did;
+        } else if (pawS_eq(name, SCAN_STR(R->C, "Copy"))) {
             R->C->core_traits[CORE_TRAIT_COPY] = did;
+        } else if (pawS_eq(name, SCAN_STR(R->C, "Clone"))) {
+            R->C->core_traits[CORE_TRAIT_CLONE] = did;
         } else if (pawS_eq(name, SCAN_STR(R->C, "Drop"))) {
             R->C->core_traits[CORE_TRAIT_DROP] = did;
         } else if (pawS_eq(name, SCAN_STR(R->C, "Default"))) {
@@ -204,6 +216,8 @@ static void maybe_store_core_trait(struct Resolver *R, NodeId module_id, Str con
             R->C->core_traits[CORE_TRAIT_EQ] = did;
         } else if (pawS_eq(name, SCAN_STR(R->C, "Index"))) {
             R->C->core_traits[CORE_TRAIT_INDEX] = did;
+        } else if (pawS_eq(name, SCAN_STR(R->C, "IndexMut"))) {
+            R->C->core_traits[CORE_TRAIT_INDEX_MUT] = did;
         } else if (pawS_eq(name, SCAN_STR(R->C, "From"))) {
             R->C->core_traits[CORE_TRAIT_FROM] = did;
         } else if (pawS_eq(name, SCAN_STR(R->C, "Into"))) {
@@ -355,6 +369,7 @@ static int resolve_local_var(struct Resolver *R, struct FnState *fs, Str const *
                 .ident = symbol.ident,
                 .id = symbol.id,
                 .var.index = i,
+                .var.is_param = symbol.is_param,
             };
             return i;
         }
@@ -633,7 +648,7 @@ static paw_Bool resolve_symbol(struct Resolver *R, struct AstPath path, enum Nam
     if (path.segments->count == 1 && R->fs != NULL && ns == NAMESPACE_VALUE) {
         struct AstSegment const first = AstSegments_first(path.segments);
         if (resolve_local_var(R, R->fs, first.ident.name, out) != NOT_FOUND) {
-            set_result(R, first.id, out->id, RESOLVED_LOCAL);
+            set_local_result(R, first.id, out->id, RESOLVED_LOCAL, out->var.is_param);
             return PAW_TRUE;
         }
         if (resolve_upvalue(R, R->fs, first.ident.name, out) != NOT_FOUND) {
@@ -756,9 +771,12 @@ static int new_local_type(struct Resolver *R, struct AstIdent ident, NodeId id, 
     return add_local(R, enclosing_scope(R), ident, id, NAMESPACE_TYPE, kind);
 }
 
-static int new_local_value(struct Resolver *R, struct AstIdent ident, NodeId id, enum SymbolKind kind)
+static int new_local_value(struct Resolver *R, struct AstIdent ident, NodeId id, enum SymbolKind kind, paw_Bool is_param)
 {
-    return add_local(R, enclosing_scope(R), ident, id, NAMESPACE_VALUE, kind);
+    struct Scope const scope = enclosing_scope(R);
+    int const index = add_local(R, scope, ident, id, NAMESPACE_VALUE, kind);
+    Symbols_at(scope.symbols, index)->is_param = is_param;
+    return index;
 }
 
 static void declare_type_aliases(struct Resolver *R, NodeId parent_id)
@@ -780,7 +798,7 @@ static void declare_type_aliases(struct Resolver *R, NodeId parent_id)
         struct ImportName const *iname = *ImportNamesIterator_valuep(&iter);
         paw_assert(iname->symbols->count == 1);
         struct ImportSymbol const symbol = LIST_FIRST(iname->symbols);
-        new_local_value(R, symbol.ident, symbol.id, SYMBOL_DECL);
+        new_local_value(R, symbol.ident, symbol.id, SYMBOL_DECL, PAW_FALSE);
         ImportNamesIterator_next(&iter);
     }
 }
@@ -796,7 +814,7 @@ static void declare_generics(struct Resolver *R, struct AstDeclList *generics)
             if (d->is_type) {
                 new_local_type(R, d->t.ident, d->id, SYMBOL_DECL);
             } else {
-                new_local_value(R, d->k.ident, d->id, SYMBOL_DECL);
+                new_local_value(R, d->k.ident, d->id, SYMBOL_DECL, PAW_FALSE);
             }
         }
     }
@@ -939,11 +957,11 @@ static paw_Bool resolve_ident_pat(struct AstVisitor *V, struct AstIdentPat *p)
 
     if (decl == NULL || AstIsParamDecl(decl) || AstIsFnDecl(decl)) {
         // create a binding pattern
-        set_result(R, p->id, p->id, RESOLVED_LOCAL);
+        set_local_result(R, p->id, p->id, RESOLVED_LOCAL, PAW_FALSE);
 
         // only declare locals from bindings in the first alternative
         if (in_first_alternative(R->os))
-            new_local_value(R, p->ident, p->id, SYMBOL_VAR);
+            new_local_value(R, p->ident, p->id, SYMBOL_VAR, PAW_FALSE);
 
         if (R->os != NULL) {
             if (R->os->alt_index == 0) {
@@ -959,7 +977,7 @@ static paw_Bool resolve_ident_pat(struct AstVisitor *V, struct AstIdentPat *p)
                     RESOLVER_ERROR(R, MissingBindingInAlternative,
                             .name = p->ident.name,
                             .span = p->span);
-                set_result(R, p->id, name->id, RESOLVED_LOCAL);
+                set_local_result(R, p->id, name->id, RESOLVED_LOCAL, PAW_FALSE);
             }
         }
     }
@@ -999,7 +1017,7 @@ static paw_Bool check_binding(struct AstVisitor *V, struct AstIdentPat *p)
                 .name = p->ident.name,
                 .span = p->ident.span);
 
-    set_result(R, p->id, pname->id, RESOLVED_LOCAL);
+    set_local_result(R, p->id, pname->id, RESOLVED_LOCAL, PAW_FALSE);
     return PAW_TRUE;
 }
 
@@ -1083,7 +1101,7 @@ static paw_Bool resolve_param_decl(struct AstVisitor *V, struct AstParamDecl *d)
     // NOTE: Function parameter is considered a variable even though it is
     //   "backed" by a declaration. In the context of the function, the
     //   parameter is a local variable.
-    new_local_value(R, d->ident, d->id, SYMBOL_VAR);
+    new_local_value(R, d->ident, d->id, SYMBOL_VAR, PAW_TRUE);
     return PAW_TRUE;
 }
 

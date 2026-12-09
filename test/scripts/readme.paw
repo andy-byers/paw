@@ -9,13 +9,13 @@ fn show_usage() {
 
 use str_builder;
 
-fn read_file_to_str(pathname: str) -> str {
+fn read_file_to_str(pathname: *str) -> *str {
     let file = io::File::open(pathname, "r");
     let result = str_builder::Builder::new();
     let chunk = List::<char>::with_length(1024);
 
     loop {
-        match file.read(chunk.to_slice_mut()) {
+        match file.read(chunk.as_slice_mut()) {
             Ok(n) if n == 0 => break,
             Ok(n) => result.append_slice(chunk.slice(0, n)),
             Err(e) => panic(e.to_str()),
@@ -25,7 +25,7 @@ fn read_file_to_str(pathname: str) -> str {
     result.string()
 }
 
-fn isspace(s: str) -> bool {
+fn isspace(s: *str) -> bool {
     assert(#s == 1);
     return s[0] == " "
         || s[0] == "\n"
@@ -36,7 +36,7 @@ fn isspace(s: str) -> bool {
 
 }
 
-fn stripped(s: str) -> str {
+fn stripped(s: *str) -> *str {
     let begin = 0;
     while begin < #s && isspace(s[begin]) {
         begin = begin + 1;
@@ -49,11 +49,11 @@ fn stripped(s: str) -> str {
 
 }
 
-fn contains(haystack: str, needle: str) -> bool {
+fn contains(haystack: *str, needle: *str) -> bool {
     return haystack.find(needle) >= 0;
 }
 
-fn split_into_sources(contents: str) -> Option<[str]> {
+fn split_into_sources(contents: *str) -> Option<[*str]> {
     let in_source = false;
     let lines = contents.split("\n");
     let result = [];
@@ -87,12 +87,12 @@ fn split_into_sources(contents: str) -> Option<[str]> {
     return Option::Some(result);
 }
 
-fn dump_source_file(filename: str, source: str) {
+fn dump_source_file(filename: *str, source: *str) {
     let file = io::File::open(filename, "w");
-    file.write(source.to_slice());
+    file.write(source.as_slice());
 }
 
-pub fn main(args: [str]) -> int64 {
+pub fn main(args: [*str]) -> int64 {
     if #args != 2 {
         println("expected positional argument "PATHNAME"");
         show_usage();

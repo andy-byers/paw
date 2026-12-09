@@ -76,7 +76,7 @@ pub fn test_int() {
 //    assert(check(Enum::Two(Enum::B, Enum::A)) == 6);
 //}
 //
-//fn eval_enum(target: Enum) -> str {
+//fn eval_enum(target: Enum) -> *str {
 //    match target {
 //        Enum::A => {return "a";},
 //        Enum::B => {return "b";},

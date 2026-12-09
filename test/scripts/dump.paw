@@ -61,7 +61,7 @@ trait Trait2 {
 
 enum Enum {
     Unit,
-    Args(int64, float64, str),
+    Args(int64, float64, *str),
 }
 
 const CONSTANT: int64 = 42;
@@ -120,7 +120,7 @@ fn takes_function_as_argument(f: fn() -> int64) -> int64 {
     f()
 }
 
-pub fn main(args: [str]) -> int64 {
+pub fn main(args: [*str]) -> int64 {
     takes_function_as_argument(|| -> int64 {123});
     0
 }

@@ -2,7 +2,7 @@
 
 #[test]
 pub fn upvalues_are_copied() {
-    let u = 10;
+    let mut u = 10;
 
     let f = || u;
     assert(f() == 10);
@@ -466,8 +466,8 @@ pub fn move_only_closure() {
 //    let inner = |a| a;
 //    outer(inner) ;
 //
-//    // infer inner: fn(str) -> (bool, str)
-//    let outer = |a: fn(str) -> (bool, str)| {};
+//    // infer inner: fn(*str) -> (bool, *str)
+//    let outer = |a: fn(*str) -> (bool, *str)| {};
 //    let inner = |a| (false, a);
 //    outer(inner);
 //    assert(inner("one").0 == false);

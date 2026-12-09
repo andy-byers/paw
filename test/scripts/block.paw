@@ -127,7 +127,7 @@ pub fn test_guarded_return() {
 
 #[test]
 pub fn test_locals() {
-    let a = 0;
+    let mut a = 0;
     {
         let b = 1;
         let c = 2;
@@ -148,7 +148,7 @@ pub fn test_locals() {
     assert(a == 123);
 }
 
-fn check_if_expr(n: int64) -> str {
+fn check_if_expr(n: int64) -> *str {
     return if n == 0 {
         "zero"
     } else if n == 1 {
@@ -249,7 +249,7 @@ pub fn test_match_expr_call() {
     assert(check_match_expr_call(3) == 4);
 }
 
-pub fn check_if_result(n: int64) -> str {
+pub fn check_if_result(n: int64) -> *str {
     if n == 0 {
         return "zero";
     } else if n == 1 {
@@ -269,7 +269,7 @@ pub fn test_if_result() {
     assert(check_if_result(3) == "other");
 }
 
-pub fn check_if_result_without_else(n: int64) -> str {
+pub fn check_if_result_without_else(n: int64) -> *str {
     if n == 0 {
         return "zero";
     } else if n == 1 {
@@ -288,7 +288,7 @@ pub fn test_if_result_without_else() {
     assert(check_if_result_without_else(3) == "other");
 }
 
-fn check_match_expr(o: Option<int64>) -> str {
+fn check_match_expr(o: Option<int64>) -> *str {
     match o {
         Option::None => {"none"}, 
         Option::Some(x) if x < 0 => "some < 0", 
@@ -305,7 +305,7 @@ pub fn test_match_expr() {
     assert(check_match_expr(Option::Some(0)) == "some == 0");
 }
 
-fn check_never_match_expr(o: Option<int64>) -> str {
+fn check_never_match_expr(o: Option<int64>) -> *str {
     match o {
         None => return "none", 
         Some(x) if x < 0 => return "some < 0", 
@@ -350,7 +350,7 @@ pub fn test_nested_ifelse() {
 
 #[test]
 pub fn test_return_before_use() {
-    let y;
+    let mut y;
     if true {
         y = 0;
     }

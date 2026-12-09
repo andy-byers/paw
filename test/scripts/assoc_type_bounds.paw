@@ -6,7 +6,7 @@ pub trait DebugPrint {
 
 pub trait Cursor {
     type Item;
-    fn next(*self) -> Option<Self::Item>;
+    fn next(*mut self) -> Option<Self::Item>;
 }
 
 pub trait IntoCursor {
@@ -26,7 +26,7 @@ pub struct Container {
 
 impl Cursor for IntoCurs {
     type Item = int64;
-    fn next(*self) -> Option<Self::Item> {
+    fn next(*mut self) -> Option<Self::Item> {
         if self.index < self.length {
             self.index += 1;
             Some(self.index)

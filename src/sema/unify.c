@@ -418,8 +418,9 @@ IrType *normalize_type(Unifier *U, IrType *type)
         case kIrInfer:
             return normalize_unknown(U, type);
         case kIrPtr: {
-            IrType *pointee = normalize_type(U, IrGetPtr(type)->pointee);
-            return ir_new_ptr(U->C, pointee);
+            struct IrPtr const *t = IrGetPtr(type);
+            IrType *pointee = normalize_type(U, t->pointee);
+            return ir_new_ptr(U->C, pointee, t->mut);
         }
         case kIrClosure: {
             struct IrClosure const *t = IrGetClosure(type);
@@ -444,7 +445,8 @@ IrType *normalize_type(Unifier *U, IrType *type)
             return ir_new_array(U->C, elem, length);
         }
         case kIrSlice: {
-            IrType *elem = normalize_type(U, IrGetSlice(type)->type);
+            struct IrSlice const *t = IrGetSlice(type);
+            IrType *elem = normalize_type(U, t->type);
             return ir_new_slice(U->C, elem);
         }
         case kIrTuple: {
@@ -491,8 +493,9 @@ IrType *normalize_projections(Unifier *U, IrType *type)
             return normalize_projections(U, type);
         }
         case kIrPtr: {
-            IrType *pointee = normalize_projections(U, IrGetPtr(type)->pointee);
-            return ir_new_ptr(U->C, pointee);
+            struct IrPtr const *t = IrGetPtr(type);
+            IrType *pointee = normalize_projections(U, t->pointee);
+            return ir_new_ptr(U->C, pointee, t->mut);
         }
         case kIrClosure: {
             struct IrClosure const *t = IrGetClosure(type);
@@ -517,7 +520,8 @@ IrType *normalize_projections(Unifier *U, IrType *type)
             return ir_new_array(U->C, elem, length);
         }
         case kIrSlice: {
-            IrType *elem = normalize_projections(U, IrGetSlice(type)->type);
+            struct IrSlice const *t = IrGetSlice(type);
+            IrType *elem = normalize_projections(U, t->type);
             return ir_new_slice(U->C, elem);
         }
         case kIrTuple: {
@@ -569,13 +573,21 @@ IrType *normalize_projections(Unifier *U, IrType *type)
                     ir_solver_add_type_equals_obligation(U->C->S, type, infer, (struct IrObligationCause){0});
                     return infer;
                 }
+            }
+
+            while (IrIsProjection(type)) {
+                struct IrProjection const *t = IrGetProjection(type);
+                IrType *self = ir_projection_self(t);
+                if (IrIsGeneric(type))
+                    break;
 
                 IrTrait *trait = ir_get_projection_trait(U->C, t);
                 Str const *name = ir_get_assoc_item(U->C, t->did)->name;
                 struct IrObligationCause const UNUSED = {0};
                 struct Instantiation const *assoc = ir_find_assoc_type_projection(
                         U->C, self, trait, name, UNUSED);
-                if (assoc != NULL) return assoc->inst;
+                if (assoc == NULL) break;
+                type = assoc->inst;
             }
             return type;
         }
@@ -690,6 +702,12 @@ static IrType *materialize_fn(Unifier *U, IrType *type)
                 IR_GENERIC_ARGS(type)));
 }
 
+static int unify_ptr(Unifier *U, struct IrPtr const *a, struct IrPtr const *b)
+{
+    return a->mut != b->mut ? -1 :
+        unify_types(U, a->pointee, b->pointee);
+}
+
 static int unify_type_type(Unifier *U, IrType *a, IrType *b)
 {
     debug_log(U, "p_unify_types", a, b);
@@ -727,7 +745,7 @@ static int unify_type_type(Unifier *U, IrType *a, IrType *b)
         case kIrProjection:
             return unify_projection(U, IrGetProjection(a), IrGetProjection(b));
         case kIrPtr:
-            return unify_types(U, IrGetPtr(a)->pointee, IrGetPtr(b)->pointee);
+            return unify_ptr(U, IrGetPtr(a), IrGetPtr(b));
         default:
             return 0;
     }

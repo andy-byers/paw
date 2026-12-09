@@ -25,11 +25,11 @@ pub fn test_non_decimal() {
     assert(0xe+1 == 0xe + 1);
 }
 
-fn check_parse(s: str, o: Result<int64, ParseIntError>) {
+fn check_parse(s: *str, o: Result<int64, ParseIntError>) {
     check_parse_radix(s, o, 10);
 }
 
-fn check_parse_radix(s: str, o: Result<int64, ParseIntError>, base: int64) {
+fn check_parse_radix(s: *str, o: Result<int64, ParseIntError>, base: int64) {
     match (s.parse_int_radix(base), o) {
         (Ok(a), Ok(b)) => assert(a == b),
         (Err(a), Err(b)) => assert(a.eq(&b)),

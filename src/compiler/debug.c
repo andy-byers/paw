@@ -25,8 +25,6 @@ char const *paw_unop_symbol(enum UnaryOp unop)
     switch (unop) {
         case UNARY_DEREF:
             return "*";
-        case UNARY_ADDROF:
-            return "&";
         case UNARY_NEG:
             return "-";
         case UNARY_NOT:

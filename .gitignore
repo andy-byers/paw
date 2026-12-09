@@ -15,8 +15,6 @@ compile_commands.json
 CTestTestfile.cmake
 _deps
 
-.*.swp
-
 # Prerequisites
 *.d
 
@@ -61,7 +59,7 @@ _deps
 *.idb
 *.pdb
 
-# Kernel Module Compile Results
+# Kernel module compile results
 *.mod*
 *.cmd
 .tmp_versions/
@@ -69,3 +67,9 @@ modules.order
 Module.symvers
 Mkfile.old
 dkms.conf
+
+# Temporary files
+*.swp
+
+# MacOS
+.DS_Store

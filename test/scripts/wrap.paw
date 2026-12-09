@@ -13,7 +13,7 @@ impl<T> Wrap<T> {
 impl<T: Iterator> Iterator for Wrap<T> {
     type Item = T::Item;
 
-    fn next(*self) -> Option<Self::Item> {
+    fn next(*mut self) -> Option<Self::Item> {
         self.value.next()
     }
 }
@@ -24,7 +24,7 @@ pub fn wrap<T: IntoIterator>(value: T) -> Wrap<T::IntoIter> {
 
 #[test]
 pub fn test() {
-    let iter = wrap(wrap(1..4)).into_iter();
+    let mut iter = wrap(wrap(1..4)).into_iter();
     assert(iter.next().unwrap() == 1);
     assert(iter.next().unwrap() == 2);
     assert(iter.next().unwrap() == 3);

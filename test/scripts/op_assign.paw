@@ -4,7 +4,7 @@ fn black_box<T>(t: T) -> T { t }
 
 #[test]
 pub fn test_operations() {
-    let i = 0;
+    let mut i = 0;
 
     i += 10;
     assert(i == 10);
@@ -30,7 +30,7 @@ pub fn test_operations() {
 
 #[test]
 pub fn test_inline_field() {
-    let t = (1,);
+    let mut t = (1,);
 
     t.0 += 10;
     assert(t.0 == 11);
@@ -38,7 +38,7 @@ pub fn test_inline_field() {
 
 #[test]
 pub fn test_indirect_element() {
-    let t = [1];
+    let mut t = [1];
 
     t[0] += 10;
     assert(t[0] == 11);
@@ -46,14 +46,14 @@ pub fn test_indirect_element() {
 
 #[test]
 pub fn test_indirect_element_2() {
-    let t = [1];
+    let mut t = [1];
 
     // index is rvalue
     t[black_box(0)] += 10;
     assert(t[0] == 11);
 
     // index is a lvalue
-    let i = black_box(0);
+    let mut i = black_box(0);
     t[i] += 1;
     assert(t[0] == 12);
 }

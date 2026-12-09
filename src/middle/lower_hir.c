@@ -237,7 +237,7 @@ static struct MirPlace lower_rvalue(struct HirVisitor *V, struct HirExpr *expr);
 static struct MirPlace lower_lvalue(struct HirVisitor *V, struct HirExpr *expr);
 static struct MirPlace lower_path_expr(struct HirVisitor *V, struct HirPathExpr *e);
 
-static struct MirPlace addr_of(struct FunctionState *fs, struct MirPlace place);
+static struct MirPlace addr_of(struct FunctionState *fs, struct MirPlace place, enum IrMutability mut);
 static struct MirPlace new_register(struct FunctionState *fs, IrType *type);
 static struct MirInstruction *add_instruction(struct FunctionState *fs, struct MirInstruction *instr);
 
@@ -266,26 +266,19 @@ static void move_to(struct FunctionState *fs, struct SourceSpan span, struct Mir
     NEW_INSTR(fs, move, span, to, from);
 }
 
-static int get_indirection_level(IrType *type)
-{
-    int level = 0;
-    while (IrIsPtr(type)) {
-        type = ir_deref(type);
-        ++level;
-    }
-    return level;
-}
-
 static struct MirPlace self_arg(struct FunctionState *fs, struct HirExpr *expr, IrType *param_type)
 {
     struct MirPlace arg = lower_lvalue(fs->L->V, expr);
-    IrType *arg_type = mir_place_type(fs->mir, arg);
-    int const have_level = get_indirection_level(arg_type);
-    int const want_level = get_indirection_level(param_type);
-    for (int i = have_level; i < want_level; ++i)
-        arg = addr_of(fs, arg);
-    for (int i = have_level; i > want_level; --i)
-        arg = load_from(fs, arg.span, arg);
+    struct IrAdjustments ads = ir_adjustments_for(fs->C, expr->hdr.id);
+    ads.num_derefs += HirIsSelector(expr) || HirIsIndex(expr);
+    if (ads.num_derefs > 0 && ads.has_ref) {
+        ads.has_ref = PAW_FALSE;
+        --ads.num_derefs;
+    }
+    for (int i = 0; i < ads.num_derefs; ++i)
+        arg = load_from(fs, NODE_SPAN(expr), arg);
+    if (ads.has_ref)
+        arg = addr_of(fs, arg, ads.ref_mut);
     return arg;
 }
 
@@ -322,9 +315,9 @@ static MirBlock get_last_successor(struct FunctionState *fs)
     return LIST_LAST(current_bb_data(fs)->successors);
 }
 
-static IrType *new_ptr(struct FunctionState *fs, IrType *type)
+static IrType *new_ptr(struct FunctionState *fs, IrType *type, enum IrMutability mut)
 {
-    return ir_new_ptr(fs->C, type);
+    return ir_new_ptr(fs->C, type, mut);
 }
 
 static MirConstant new_discriminant(struct FunctionState *fs, paw_Uint64 value)
@@ -458,7 +451,7 @@ static struct MirPlace discharge_const_float(struct FunctionState *fs, struct So
 static struct MirPlace discharge_const_str(struct FunctionState *fs, struct SourceSpan span, struct Str const *s)
 {
     return discharge_const(fs, span,
-            new_const_value(fs, (union IrValue){.s = s}, ir_new_string(fs->C)));
+            new_const_value(fs, (union IrValue){.s = s}, new_ptr(fs, ir_new_string(fs->C), IR_IMMUTABLE)));
 }
 
 static struct MirPlace new_named_register(struct FunctionState *fs, struct Str const *name, IrType *type, struct SourceSpan span)
@@ -516,7 +509,7 @@ static struct MirInstruction *add_instruction(struct FunctionState *fs, struct M
     return instr;
 }
 
-static struct MirPlace addr_of(struct FunctionState *fs, struct MirPlace place)
+static struct MirPlace addr_of(struct FunctionState *fs, struct MirPlace place, enum IrMutability mut)
 {
     IrType *type = mir_place_type(fs->mir, place);
     if (place.kind == MIR_PLACE_CONSTANT) {
@@ -529,7 +522,7 @@ static struct MirPlace addr_of(struct FunctionState *fs, struct MirPlace place)
         move_to(fs, place.span, place, local);
         place = local;
     }
-    struct MirPlace const addr = new_register(fs, new_ptr(fs, type));
+    struct MirPlace const addr = new_register(fs, new_ptr(fs, type, mut));
     NEW_INSTR(fs, addr_of, place.span, place, addr);
     return addr;
 }
@@ -804,7 +797,11 @@ static struct MirPlace auto_deref_object(struct FunctionState *fs, struct MirPla
 
 static struct MirPlace select_field(struct FunctionState *fs, struct MirPlace object, int field, int discr, IrType *result)
 {
-    struct MirPlace const output = new_register(fs, new_ptr(fs, result));
+    IrType *object_type = mir_place_type(fs->mir, object);
+    enum IrMutability const mut = IrIsPtr(object_type)
+        ? IrGetPtr(object_type)->mut : IR_IMMUTABLE;
+
+    struct MirPlace const output = new_register(fs, new_ptr(fs, result, mut));
     object = auto_deref_object(fs, object);
     NEW_INSTR(fs, struct_gep, object.span, output, object, field, discr);
     return output;
@@ -819,45 +816,32 @@ static struct MirPlace lower_selector(struct HirVisitor *V, struct HirSelector *
     return select_field(fs, target, e->index, 0, get_type(L, e->id));
 }
 
-static struct MirPlace lower_array_index(struct FunctionState *fs, struct MirPlace result, struct MirPlace array, struct MirPlace index)
-{
-    NEW_INSTR(fs, array_gep, array.span, result, array, index);
-    return result;
-}
-
 // Lower a HIR index expression to its MIR representation
 // Given a target expression "target" of type "Target", and an index expression
 // "index" of type "Idx", where the result "target[index]" has type "Elem", this
 // function performs the following transformation:
 //     before: Index(target, index)
-//     after:  Call(<Target as Index<Idx, Elem>>::index, target, index)
+//     after:  Call(<Target as Index<Idx>>::index, target, index)
 //
 static struct MirPlace lower_index(struct HirVisitor *V, struct HirIndex *e)
 {
     struct LowerHir *L = V->ud;
     struct FunctionState *fs = L->fs;
 
-    struct MirPlace target = lower_lvalue(V, e->target);
-    target = auto_deref_object(fs, target);
+    struct MirPlace target = self_arg(fs, e->target, NULL);
     struct MirPlace const index = lower_rvalue(V, e->index);
     IrType *target_type = mir_place_type(fs->mir, target);
     IrType *raw_target_type = auto_deref_full(target_type);
-
-    IrType *result_type = ir_new_ptr(L->C, get_type(L, e->id));
-    struct MirPlace const result = new_register(fs, result_type);
-
-    if (IrIsArray(raw_target_type)) {
-        if (!IrIsPtr(target_type)) target = addr_of(fs, target);
-        return lower_array_index(fs, result, target, index);
-    }
 
     // Determine the concrete type of the "Index::index" method that will
     // be used to represent this indexing operation.
     struct MethodSelection const *selection = MethodSelectionMap_get(L->C->method_selections, e->id);
     IrType *fn_type = selection->method;
+    struct IrPtr const *receiver = IrGetPtr(IrTypeList_first(
+            IrGetFnPtr(IR_SIGNATURE_FN(L->C, fn_type))->params));
 
-    if (!IrIsPtr(target_type)) // TODO: add this functionality to auto_deref_object
-        target = addr_of(fs, target);
+    IrType *result_type = new_ptr(fs, get_type(L, e->id), IR_IMMUTABLE);
+    struct MirPlace const result = new_register(fs, result_type);
 
     struct MirPlace const fn = new_register(fs, fn_type);
     NEW_INSTR(fs, global, e->span, fn);
@@ -1316,16 +1300,15 @@ static enum MirBinaryOpKind as_mir_binop(enum BinaryOp binop)
 }
 
 // TODO handle address of global/constant
-static struct MirPlace lower_addrof(struct HirVisitor *V, struct HirExpr *target)
+static struct MirPlace lower_addrof_expr(struct HirVisitor *V, struct HirAddrOfExpr *e)
 {
     struct LowerHir *L = V->ud;
     struct FunctionState *fs = L->fs;
 
-    struct MirPlace const input = lower_lvalue(V, target);
-    if (HirIsSelector(target)
-            || HirIsIndex(target))
+    struct MirPlace const input = lower_lvalue(V, e->target);
+    if (HirIsSelector(e->target) || HirIsIndex(e->target))
         return input;
-    return addr_of(fs, input);
+    return addr_of(fs, input, (enum IrMutability)e->mut);
 }
 
 static void lower_unop_method(struct FunctionState *fs, struct MirPlace output, struct MirPlace value, IrType *method, struct SourceSpan span)
@@ -1343,9 +1326,6 @@ static struct MirPlace lower_unop_expr(struct HirVisitor *V, struct HirUnOpExpr 
 {
     struct LowerHir *L = V->ud;
     struct FunctionState *fs = L->fs;
-
-    if (e->op == UNARY_ADDROF)
-        return lower_addrof(V, e->target);
 
     IrType *value_type = GET_NODE_TYPE(L->C, e->target);
     struct MirPlace const value = lower_rvalue(V, e->target);
@@ -1403,9 +1383,9 @@ static void lower_comparison_method(struct FunctionState *fs, struct MirPlace ou
     struct MirPlace left = auto_deref_object(fs, lhs);
     struct MirPlace right = auto_deref_object(fs, rhs);
     if (!IrIsPtr(mir_place_type(fs->mir, left)))
-        left = addr_of(fs, left);
+        left = addr_of(fs, left, IR_IMMUTABLE);
     if (!IrIsPtr(mir_place_type(fs->mir, right)))
-        right = addr_of(fs, right);
+        right = addr_of(fs, right, IR_IMMUTABLE);
 
     struct MirPlace const fn = new_register(fs, method);
     NEW_INSTR(fs, global, span, fn);
@@ -2187,8 +2167,9 @@ static struct MirPlace lower_match_expr(struct HirVisitor *V, struct HirMatchExp
     struct MirPlace const discr = new_register(fs, target_type);
     move_to(fs, target.span, target, discr);
 
+    // TODO: match on mut variable (use mutability of binding)
     struct MirPlace const result = alloc_anon_local(fs, e->span, get_type(L, e->id));
-    map_var_to_reg(fs, LIST_FIRST(ms.vars), addr_of(fs, discr), PAW_FALSE);
+    map_var_to_reg(fs, LIST_FIRST(ms.vars), addr_of(fs, discr, IR_IMMUTABLE), PAW_FALSE);
 
     visit_decision(V, d, result);
 
@@ -2207,6 +2188,8 @@ static struct MirPlace lower_match_expr(struct HirVisitor *V, struct HirMatchExp
             return lower_logical_expr(V_, HirGetLogicalExpr(Expr_)); \
         case kHirTryExpr: \
             return lower_try_expr(V_, HirGetTryExpr(Expr_)); \
+        case kHirAddrOfExpr: \
+            return lower_addrof_expr(V_, HirGetAddrOfExpr(Expr_)); \
         case kHirUnOpExpr: \
             return lower_unop_expr(V_, HirGetUnOpExpr(Expr_)); \
         case kHirBinOpExpr: \

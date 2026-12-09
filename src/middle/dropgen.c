@@ -24,9 +24,9 @@ static struct MirPlace new_register(struct Mir *mir, IrType *type)
     };
 }
 
-static IrType *new_ptr(struct DropGenerator *G, IrType *pointee)
+static IrType *new_ptr(struct DropGenerator *G, IrType *pointee, paw_Bool is_mut)
 {
-    return ir_new_ptr(G->C, pointee);
+    return ir_new_ptr(G->C, pointee, is_mut);
 }
 
 static struct MirInstruction *select_field(struct Mir *mir, struct MirPlace object, int discr, int field, struct MirPlace output)
@@ -57,7 +57,7 @@ static void drop_fields_in_reverse(struct DropGenerator *G, struct Mir *mir, str
     for (int i = field_types->count - 1; i >= 0; --i) {
         IrType *field_type = IrTypeList_get(field_types, i);
         if (ir_needs_drop(G->C, field_type)) {
-            struct MirPlace const field = new_register(mir, new_ptr(G, field_type));
+            struct MirPlace const field = new_register(mir, new_ptr(G, field_type, PAW_TRUE));
             pushi(mir, data, select_field(mir, place, discr, i, field));
             pushi(mir, data, mir_new_drop(mir, TODO, field));
         }
@@ -68,7 +68,7 @@ static void drop_elements_in_reverse(struct DropGenerator *G, struct Mir *mir, s
 {
     if (ir_needs_drop(G->C, element_type)) {
         for (paw_Uint64 ri = 0; ri < length; ++ri) {
-            struct MirPlace const element = new_register(mir, new_ptr(G, element_type));
+            struct MirPlace const element = new_register(mir, new_ptr(G, element_type, PAW_TRUE));
             pushi(mir, data, select_element(mir, place, length - ri - 1, element));
             pushi(mir, data, mir_new_drop(mir, TODO, element));
         }

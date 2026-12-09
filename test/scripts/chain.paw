@@ -8,7 +8,7 @@ fn positive_option(i: int64) -> Option<int64> {
     }
 }
 
-fn positive_even_option(i: int64) -> Option<int64> {
+fn positive_even_option(mut i: int64) -> Option<int64> {
     i = positive_option(i)?;
     if i % 2 == 0 { 
         Some(i) 
@@ -24,7 +24,7 @@ pub fn test_option() {
     assert(positive_even_option(2).unwrap() == 2);
 }
 
-fn positive_result(i: int64) -> Result<int64, str> {
+fn positive_result(i: int64) -> Result<int64, *str> {
     if i > 0 { 
         Ok(i) 
     } else { 
@@ -32,7 +32,7 @@ fn positive_result(i: int64) -> Result<int64, str> {
     }
 }
 
-fn positive_even_result(i: int64) -> Result<int64, str> {
+fn positive_even_result(mut i: int64) -> Result<int64, *str> {
     i = positive_result(i)?;
     if i % 2 == 0 { 
         Ok(i) 
@@ -70,7 +70,7 @@ fn different_positive_option(p: Padded<int64>) -> Option<Padded<int64>> {
     }
 }
 
-fn different_positive_even_option(p: Padded<int64>) -> Option<int64> {
+fn different_positive_even_option(mut p: Padded<int64>) -> Option<int64> {
     p = different_positive_option(p)?;
     if p.value % 2 == 0 { 
         Some(p.value) 
@@ -88,7 +88,7 @@ pub fn test_different_option() {
     assert(different_positive_even_option(Padded::new(2)).unwrap() == 2);
 }
 
-fn different_positive_result(p: Padded<int64>) -> Result<Padded<int64>, str> {
+fn different_positive_result(p: Padded<int64>) -> Result<Padded<int64>, *str> {
     if p.value > 0 { 
         Ok(p) 
     } else { 
@@ -96,7 +96,7 @@ fn different_positive_result(p: Padded<int64>) -> Result<Padded<int64>, str> {
     }
 }
 
-fn different_positive_even_result(p: Padded<int64>) -> Result<int64, str> {
+fn different_positive_even_result(mut p: Padded<int64>) -> Result<int64, *str> {
     p = different_positive_result(p)?;
     if p.value % 2 == 0 { 
         Ok(p.value) 

@@ -126,6 +126,7 @@ void pawErr_finish(paw_Env *P)
     P->current_errmsg = lib_buffer_finish(P, &b);
 }
 
+// TODO: remove this function and use dedicated error codes
 _Noreturn void pawErr_generic_error(paw_Env *P, Str const *modname, struct SourceSpan span, char const *fmt, ...)
 {
     pawErr_start(P);
@@ -138,7 +139,7 @@ _Noreturn void pawErr_generic_error(paw_Env *P, Str const *modname, struct Sourc
     va_end(arg);
 
     pawErr_finish(P);
-    pawC_throw(P, -1);
+    pawC_throw(P, kErrUnsupported);
 }
 
 _Noreturn void pawErr_exceeded_limit(paw_Env *P, Str const *modname, struct SourceSpan span, char const *what, paw_Int limit)
@@ -1148,6 +1149,46 @@ static void FormatTraitNotImplementedError(paw_Env *P, struct TraitNotImplemente
     lib_add_fstring(P, buffer,
             "trait `%s` not implemented for type `%s`",
             error->trait->text, error->type->text);
+}
+
+static void FormatUnknownTypeSizeError(paw_Env *P, struct UnknownTypeSizeError const *error, Buffer *buffer)
+{
+    add_error_header(P, error->modname, error->span, buffer);
+    lib_add_fstring(P, buffer,
+            "type `%s` has a size that is not known at compile time",
+            error->type->text);
+}
+
+static void FormatImmutablePointerWriteError(paw_Env *P, struct ImmutablePointerWriteError const *error, Buffer *buffer)
+{
+    add_error_header(P, error->modname, error->span, buffer);
+    lib_add_fstring(P, buffer,
+            "write to immutable pointer of type `%s`",
+            error->type->text);
+}
+
+static void FormatImmutableVariableWriteError(paw_Env *P, struct ImmutableVariableWriteError const *error, Buffer *buffer)
+{
+    add_error_header(P, error->modname, error->span, buffer);
+    lib_add_fstring(P, buffer,
+            "write to immutable variable `%s`",
+            error->var->text);
+}
+
+static void FormatMutablePointerFromImmutablePointerError(paw_Env *P, struct MutablePointerFromImmutablePointerError const *error, Buffer *buffer)
+{
+    add_error_header(P, error->modname, error->span, buffer);
+    lib_add_fstring(P, buffer,
+            "attempt to derive mutable pointer from immutable pointer of type `%s`",
+            error->type->text);
+}
+
+static void FormatMutablePointerFromImmutableVariableError(paw_Env *P, struct MutablePointerFromImmutableVariableError const *error, Buffer *buffer)
+{
+    add_error_header(P, error->modname, error->span, buffer);
+    lib_add_fstring(P, buffer,
+            "attempt to derive mutable pointer from immutable variable `%s`",
+            error->var->text);
 }
 
 static void FormatInvalidInclusiveRangeError(paw_Env *P, struct InvalidInclusiveRangeError const *error, Buffer *buffer)

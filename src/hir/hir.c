@@ -209,6 +209,11 @@ static void AcceptTryExpr(struct HirVisitor *V, struct HirTryExpr *e)
     AcceptExpr(V, e->target);
 }
 
+static void AcceptAddrOfExpr(struct HirVisitor *V, struct HirAddrOfExpr *e)
+{
+    AcceptExpr(V, e->target);
+}
+
 static void AcceptUnOpExpr(struct HirVisitor *V, struct HirUnOpExpr *e)
 {
     AcceptExpr(V, e->target);
@@ -844,6 +849,12 @@ static struct HirExpr *FoldTryExpr(struct HirFolder *F, struct HirTryExpr *e)
     return hir_new_try_expr(F->hir, e->span, next_node_id(F), target);
 }
 
+static struct HirExpr *FoldAddrOfExpr(struct HirFolder *F, struct HirAddrOfExpr *e)
+{
+    struct HirExpr *target = F->FoldExpr(F, e->target);
+    return hir_new_addrof_expr(F->hir, e->span, next_node_id(F), target, e->mut);
+}
+
 static struct HirExpr *FoldUnOpExpr(struct HirFolder *F, struct HirUnOpExpr *e)
 {
     struct HirExpr *target = F->FoldExpr(F, e->target);
@@ -888,7 +899,7 @@ static struct HirDecl *FoldFieldDecl(struct HirFolder *F, struct HirFieldDecl *d
 static struct HirDecl *FoldParamDecl(struct HirFolder *F, struct HirParamDecl *d)
 {
     struct HirType *tag = FOLD_TYPE0(F, d->tag);
-    return hir_new_param_decl(F->hir, d->span, next_node_id(F), d->did, d->ident, tag);
+    return hir_new_param_decl(F->hir, d->span, next_node_id(F), d->did, d->ident, tag, d->mut);
 }
 
 static struct HirBoundList *fold_bounds(struct HirFolder *F, struct HirBoundList *bounds)
@@ -897,7 +908,10 @@ static struct HirBoundList *fold_bounds(struct HirFolder *F, struct HirBoundList
     HirBoundList_reserve(result, bounds->count);
     LIST_XFOREACH (bounds, struct HirGenericBound const, p) {
         struct HirPath const path = F->FoldPath(F, p->path);
-        HirBoundList_push(result, (struct HirGenericBound){path});
+        HirBoundList_push(result, (struct HirGenericBound){
+                    .is_maybe = p->is_maybe,
+                    .path = path,
+                });
     }
     return result;
 }
@@ -1091,7 +1105,7 @@ static struct HirType *FoldProjectionType(struct HirFolder *F, struct HirProject
 static struct HirType *FoldRefType(struct HirFolder *F, struct HirRefType *t)
 {
     struct HirType *type = F->FoldType(F, t->type);
-    return hir_new_ref_type(F->hir, t->span, next_node_id(F), type, t->is_mut);
+    return hir_new_ref_type(F->hir, t->span, next_node_id(F), type, t->mut);
 }
 
 static struct HirType *FoldPathType(struct HirFolder *F, struct HirPathType *t)
@@ -1109,7 +1123,7 @@ static struct HirPat *FoldOrPat(struct HirFolder *F, struct HirOrPat *p)
 static struct HirPat *FoldDerefPat(struct HirFolder *F, struct HirDerefPat *p)
 {
     struct HirPat *pointee = F->FoldPat(F, p->pointee);
-    return hir_new_deref_pat(F->hir, p->span, next_node_id(F), pointee);
+    return hir_new_deref_pat(F->hir, p->span, next_node_id(F), pointee, p->mut);
 }
 
 static struct HirPat *FoldFieldPat(struct HirFolder *F, struct HirFieldPat *p)
@@ -1140,7 +1154,9 @@ static struct HirPat *FoldTuplePat(struct HirFolder *F, struct HirTuplePat *p)
 
 static struct HirPat *FoldBindingPat(struct HirFolder *F, struct HirBindingPat *p)
 {
-    return hir_new_binding_pat(F->hir, p->span, next_node_id(F), p->ident);
+    return p->is_ref
+        ? hir_new_ref_binding_pat(F->hir, p->span, next_node_id(F), p->ident, p->mut, p->ref_mut)
+        : hir_new_value_binding_pat(F->hir, p->span, next_node_id(F), p->ident, p->mut);
 }
 
 static struct HirPat *FoldLiteralPat(struct HirFolder *F, struct HirLiteralPat *p)
@@ -1468,11 +1484,11 @@ static void dump_generics(struct Printer *P, struct HirDeclList *generics)
     DUMP_CHAR(P, '>');
 }
 
-static void dump_path(struct Printer *P, struct HirPath *p, paw_Bool is_type)
+static void dump_path(struct Printer *P, struct HirPath p, paw_Bool is_type)
 {
     int index;
     struct HirSegment *pseg;
-    LIST_ENUMERATE (p->segments, index, pseg) {
+    LIST_ENUMERATE (p.segments, index, pseg) {
         if (index > 0) DUMP_CSTR(P, "::");
         DUMP_STR(P, pseg->ident.name);
         if (pseg->args != NULL) {
@@ -1489,7 +1505,7 @@ static void dump_bounds(struct Printer *P, struct HirBoundList *bounds)
     struct HirGenericBound *pbound;
     LIST_ENUMERATE (bounds, index, pbound) {
         if (index > 0) DUMP_CSTR(P, " + ");
-        dump_path(P, &pbound->path, PAW_TRUE);
+        dump_path(P, pbound->path, PAW_TRUE);
     }
 }
 
@@ -1508,6 +1524,11 @@ static void dump_pat(struct Printer *P, struct HirPat *pat)
     switch (HIR_KINDOF(pat)) {
         case kHirBindingPat: {
             struct HirBindingPat *p = HirGetBindingPat(pat);
+            if (p->is_ref) {
+                DUMP_CHAR(P, '&');
+                if (p->ref_mut == HIR_MUTABLE)
+                    DUMP_CSTR(P, "mut ");
+            }
             DUMP_STR(P, p->ident.name);
             break;
         }
@@ -1541,13 +1562,13 @@ static void dump_pat(struct Printer *P, struct HirPat *pat)
         }
         case kHirStructPat: {
             struct HirStructPat *p = HirGetStructPat(pat);
-            dump_path(P, &p->path, PAW_FALSE);
+            dump_path(P, p->path, PAW_FALSE);
             dump_pats(P, p->fields);
             break;
         }
         case kHirVariantPat: {
             struct HirVariantPat *p = HirGetVariantPat(pat);
-            dump_path(P, &p->path, PAW_FALSE);
+            dump_path(P, p->path, PAW_FALSE);
             if (p->fields->count > 0) {
                 DUMP_CHAR(P, '(');
                 dump_pats(P, p->fields);
@@ -1769,35 +1790,37 @@ static void dump_type(struct Printer *P, struct HirType *type)
             DUMP_CHAR(P, '<');
             dump_type(P, t->type);
             DUMP_CSTR(P, " as ");
-            dump_path(P, &t->trait, PAW_TRUE);
+            dump_path(P, t->trait, PAW_TRUE);
             DUMP_FMT(P, ">::%s", t->name->text);
             break;
         }
         case kHirRefType: {
             struct HirRefType *t = HirGetRefType(type);
             DUMP_CHAR(P, '*');
-            if (t->is_mut)
+            if (t->mut == HIR_MUTABLE)
                 DUMP_CSTR(P, "mut ");
             dump_type(P, t->type);
             break;
         }
         case kHirPathType: {
             struct HirPathType *t = HirGetPathType(type);
-            dump_path(P, &t->path, PAW_TRUE);
+            dump_path(P, t->path, PAW_TRUE);
             break;
         }
         case kHirSliceType: {
             struct HirSliceType *t = HirGetSliceType(type);
-            DUMP_CSTR(P, "[]");
+            DUMP_CHAR(P, '[');
             dump_type(P, t->type);
+            DUMP_CHAR(P, ']');
             break;
         }
         case kHirArrayType: {
             struct HirArrayType *t = HirGetArrayType(type);
             DUMP_CHAR(P, '[');
+            dump_type(P, t->type);
+            DUMP_CSTR(P, "; ");
             dump_expr(P, t->length);
             DUMP_CHAR(P, ']');
-            dump_type(P, t->type);
             break;
         }
         case kHirTupleType: {
@@ -1844,7 +1867,7 @@ static void dump_expr(struct Printer *P, struct HirExpr *expr)
         }
         case kHirPathExpr: {
             struct HirPathExpr *e = HirGetPathExpr(expr);
-            dump_path(P, &e->path, PAW_FALSE);
+            dump_path(P, e->path, PAW_FALSE);
             break;
         }
         case kHirTryExpr: {
@@ -1951,7 +1974,7 @@ static void dump_expr(struct Printer *P, struct HirExpr *expr)
                     DUMP_CHAR(P, ']');
                     break;
                 case HIR_LIT_COMPOSITE:
-                    dump_path(P, &e->composite.path, PAW_FALSE);
+                    dump_path(P, e->composite.path, PAW_FALSE);
                     DUMP_CHAR(P, '{');
                     if (e->composite.items->count > 0) {
                         dump_literal_fields(P, e->composite.items);
@@ -1959,6 +1982,16 @@ static void dump_expr(struct Printer *P, struct HirExpr *expr)
                     DUMP_CHAR(P, '}');
                     break;
             }
+            break;
+        }
+        case kHirAddrOfExpr: {
+            struct HirAddrOfExpr *e = HirGetAddrOfExpr(expr);
+            DUMP_CHAR(P, '(');
+            DUMP_CHAR(P, '&');
+            if (e->mut == HIR_MUTABLE)
+                DUMP_CSTR(P, "mut ");
+            dump_expr(P, e->target);
+            DUMP_CHAR(P, ')');
             break;
         }
         case kHirUnOpExpr: {
@@ -2076,7 +2109,7 @@ char const *hir_dump(struct Hir *hir)
     return result->text;
 }
 
-char const *hir_print_path(struct Compiler *C, struct HirPath *path)
+Str const *hir_print_path(struct Compiler *C, struct HirPath path)
 {
     Buffer buf;
     paw_Env *P = ENV(C);
@@ -2088,7 +2121,6 @@ char const *hir_print_path(struct Compiler *C, struct HirPath *path)
                },
                path, PAW_TRUE);
 
-    Str const *result = lib_buffer_finish(P, &buf);
-    return result->text;
+    return lib_buffer_finish(P, &buf);
 }
 

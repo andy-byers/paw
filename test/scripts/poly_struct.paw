@@ -23,16 +23,16 @@ pub fn test_initialization() {
     let singleton: Singleton<int64> = Singleton::<int64>{value: 1};
     let singleton = Singleton::<int64>{value: 1};
 
-    let a = Singleton::<(int64,)>{value: (1,)};
-//    let b = Singleton::<fn(int64) -> float64>{value: |x: int64| x as float64};
-    let c = Singleton::<Singleton<int64>>{value: Singleton::<int64>{value: 2}};
+    let mut a = Singleton::<(int64,)>{value: (1,)};
+    let mut b = Singleton::<fn(int64) -> float64>{value: |x: int64| x as float64};
+    let mut c = Singleton::<Singleton<int64>>{value: Singleton::<int64>{value: 2}};
 
     let a2 = Singleton{value: (1,)};
-//    let b2 = Singleton{value: |x: int64| x as float64};
+    let b2 = Singleton{value: |x: int64| x as float64};
     let c2 = Singleton{value: Singleton{value: 2}};
 
     a = a2;
-//    b = b2;
+    b = b2;
     c = c2;
 
     // from further down in the file
@@ -49,8 +49,8 @@ fn touch_nested_empty<T>(v: Empty<Empty<T>>) {}
 #[test]
 pub fn test_arguments() {
     touch_empty::<bool>(Empty::<bool>);
-    let empty = Empty::<str>;
-    touch_empty::<str>(empty);
+    let empty = Empty::<*str>;
+    touch_empty::<*str>(empty);
     touch_empty(Empty::<float64>);
     touch_empty(empty);
 
@@ -66,7 +66,7 @@ pub fn test_arguments() {
     touch_empty(Empty::<Empty<Empty<float64>>>);
     touch_empty(a);
 
-    touch_nested_empty(Empty::<Empty<str>>);
+    touch_nested_empty(Empty::<Empty<*str>>);
     touch_nested_empty(Empty::<Empty<Empty<float64>>>);
 }
 
@@ -242,7 +242,7 @@ fn toplevel_call<T: Copy>(a: TopLevelA<T>) -> TopLevelB<T> {
 //struct PolyRecur2<X, Y> {
 //    pub value: Option<PolyRecur2<X, Y>>,
 //    pub value2: Option<PolyRecur2<Empty<Y>, Y>>,
-//    pub value3: Option<PolyRecur2<bool, str>>,
+//    pub value3: Option<PolyRecur2<bool, *str>>,
 //}
 //
 //#[test]
@@ -250,58 +250,58 @@ fn toplevel_call<T: Copy>(a: TopLevelA<T>) -> TopLevelB<T> {
 //    let pr = PolyRecur2{
 //        value: Option::<PolyRecur2<int64, bool>>::None,
 //        value2: Option::<PolyRecur2<Empty<bool>, bool>>::None,
-//        value3: Option::<PolyRecur2<bool, str>>::None,
+//        value3: Option::<PolyRecur2<bool, *str>>::None,
 //    };
 //    pr.value = Option::<PolyRecur2<int64, bool>>::Some(PolyRecur2 {
 //        value: Option::<PolyRecur2<int64, bool>>::None,
 //        value2: Option::<PolyRecur2<Empty<bool>, bool>>::None,
-//        value3: Option::<PolyRecur2<bool, str>>::None,
+//        value3: Option::<PolyRecur2<bool, *str>>::None,
 //    });
 //    pr.value2 = Option::<PolyRecur2<Empty<bool>, bool>>::Some(PolyRecur2 {
 //        value: Option::<PolyRecur2<Empty<bool>, bool>>::None,
 //        value2: Option::<PolyRecur2<Empty<bool>, bool>>::None,
-//        value3: Option::<PolyRecur2<bool, str>>::None,
+//        value3: Option::<PolyRecur2<bool, *str>>::None,
 //    });
-//    pr.value3 = Option::<PolyRecur2<bool, str>>::Some(PolyRecur2 {
-//        value: Option::<PolyRecur2<bool, str>>::None,
-//        value2: Option::<PolyRecur2<Empty<str>, str>>::None,
-//        value3: Option::<PolyRecur2<bool, str>>::None,
+//    pr.value3 = Option::<PolyRecur2<bool, *str>>::Some(PolyRecur2 {
+//        value: Option::<PolyRecur2<bool, *str>>::None,
+//        value2: Option::<PolyRecur2<Empty<*str>, *str>>::None,
+//        value3: Option::<PolyRecur2<bool, *str>>::None,
 //    });
 //}
 //
 //struct PolyRecur2A<X, Y, Z> {
 //    pub value: Option<PolyRecur2B<X, Y, Z>>,
-//    pub value2: Option<PolyRecur2B<X, str, Z>>,
-//    pub value3: Option<PolyRecur2B<bool, [int64], str>>,
+//    pub value2: Option<PolyRecur2B<X, *str, Z>>,
+//    pub value3: Option<PolyRecur2B<bool, [int64], *str>>,
 //}
 //
 //struct PolyRecur2B<X, Y, Z> {
 //    pub value: Option<PolyRecur2A<Z, X, Y>>,
 //    pub value2: Option<PolyRecur2A<Z, X, [bool]>>,
-//    pub value3: Option<PolyRecur2A<str, float64, X>>,
+//    pub value3: Option<PolyRecur2A<*str, float64, X>>,
 //}
 //
 //#[test]
 //pub fn test_recursion2() {
 //    let pr = PolyRecur2A{
 //        value: Option::<PolyRecur2B<bool, int64, float64>>::None,
-//        value2: Option::<PolyRecur2B<bool, str, float64>>::None,
-//        value3: Option::<PolyRecur2B<bool, [int64], str>>::None,
+//        value2: Option::<PolyRecur2B<bool, *str, float64>>::None,
+//        value3: Option::<PolyRecur2B<bool, [int64], *str>>::None,
 //    };
 //    pr.value = Option::<PolyRecur2B<bool, int64, float64>>::Some(PolyRecur2B{
 //        value: Option::<PolyRecur2A<float64, bool, int64>>::None,
 //        value2: Option::<PolyRecur2A<float64, bool, [bool]>>::None,
-//        value3: Option::<PolyRecur2A<str, float64, bool>>::None,
+//        value3: Option::<PolyRecur2A<*str, float64, bool>>::None,
 //    });
-//    pr.value2 = Option::<PolyRecur2B<bool, str, float64>>::Some(PolyRecur2B{
-//        value: Option::<PolyRecur2A<float64, bool, str>>::None,
+//    pr.value2 = Option::<PolyRecur2B<bool, *str, float64>>::Some(PolyRecur2B{
+//        value: Option::<PolyRecur2A<float64, bool, *str>>::None,
 //        value2: Option::<PolyRecur2A<float64, bool, [bool]>>::None,
-//        value3: Option::<PolyRecur2A<str, float64, bool>>::None,
+//        value3: Option::<PolyRecur2A<*str, float64, bool>>::None,
 //    });
-//    pr.value3 = Option::<PolyRecur2B<bool, [int64], str>>::Some(PolyRecur2B{
-//        value: Option::<PolyRecur2A<str, bool, [int64]>>::None,
-//        value2: Option::<PolyRecur2A<str, bool, [bool]>>::None,
-//        value3: Option::<PolyRecur2A<str, float64, bool>>::None,
+//    pr.value3 = Option::<PolyRecur2B<bool, [int64], *str>>::Some(PolyRecur2B{
+//        value: Option::<PolyRecur2A<*str, bool, [int64]>>::None,
+//        value2: Option::<PolyRecur2A<*str, bool, [bool]>>::None,
+//        value3: Option::<PolyRecur2A<*str, float64, bool>>::None,
 //    });
 //}
 //

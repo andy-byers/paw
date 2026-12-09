@@ -19,23 +19,23 @@ impl Builder {
         self.buffer.len()
     }
 
-    pub fn append<I: IntoIterator<Item = *char>>(*self, iter: I) -> mem::Result<()> {
+    pub fn append<I: IntoIterator<Item = char>>(*mut self, iter: I) -> mem::Result<()> {
         self.buffer.extend(iter)?;
         Ok(())
     }
 
-    pub fn append_slice(*self, value: []char) -> mem::Result<()> {
+    pub fn append_slice(*mut self, value: *[char]) -> mem::Result<()> {
         self.buffer.extend_from_slice(value)?;
         Ok(())
     }
 
-    pub fn append_char(*self, value: char) -> mem::Result<()> {
+    pub fn append_char(*mut self, value: char) -> mem::Result<()> {
         self.buffer.push(value)?;
         Ok(())
     }
 
-    pub fn string(self) -> String {
-        let buffer = ptr::replace(&self.buffer, List::new());
+    pub fn string(mut self) -> String {
+        let buffer = ptr::replace(&mut self.buffer, List::new());
         let (start, length, capacity) = buffer.into_raw_parts();
         String::from_raw_parts(start, length, capacity)
     }

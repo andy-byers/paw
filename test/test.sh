@@ -41,6 +41,7 @@ TESTS=(
     "blanket_impl_for_generic"
     "select_impl_using_self"
     "const_generics"
+    "coerce"
     "supertraits"
     "poly_supertraits"
     "poly_supertraits2"

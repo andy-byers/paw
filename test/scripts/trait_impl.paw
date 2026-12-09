@@ -16,7 +16,7 @@ struct Values<T> {
 impl<T: TestAdd<T, Output = T>> TestAdd<Self> for Values<T> {
     type Output = Self;
     fn test_add(*self, rhs: *Self) -> Self {
-        let values = List::new();
+        let mut values = List::new();
         for i in 0..self.values.len() {
             let value = self.values[i].test_add(&rhs.values[i]);
             values.push(value).unwrap();
@@ -35,9 +35,9 @@ impl TestAdd<Self> for int64 {
 impl TestAdd<Self> for String {
     type Output = Self;
     fn test_add(*self, rhs: *Self) -> Self {
-        let result = Self::new();
-        result.extend(self.to_slice()).unwrap();
-        result.extend(rhs.to_slice()).unwrap();
+        let mut result = Self::new();
+        result.extend(self.as_slice()).unwrap();
+        result.extend(rhs.as_slice()).unwrap();
         result
     }
 }

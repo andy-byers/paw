@@ -2,7 +2,7 @@
 
 #[test]
 pub fn slice_length() {
-    let s = "abc".to_slice();
+    let s = "abc".as_slice();
     assert(s.len() == 3);
 }
 

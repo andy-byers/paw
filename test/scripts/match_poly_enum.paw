@@ -100,7 +100,7 @@ pub fn eval(nat: Nat) -> int64 {
     }
 }
 
-fn describe(target: Option<(int64, Nat)>) -> str {
+fn describe(target: Option<(int64, Nat)>) -> *str {
     match target {
         None => {
             return "a";

@@ -16,7 +16,7 @@ impl<X, Y> Zip<X, Y> {
 impl<X: Iterator, Y: Iterator> Iterator for Zip<X, Y> {
     type Item = (X::Item, Y::Item);
 
-    fn next(*self) -> Option<Self::Item> {
+    fn next(*mut self) -> Option<Self::Item> {
         Some((self.x.next()?, self.y.next()?))
     }
 }

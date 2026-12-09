@@ -1,7 +1,7 @@
 // infer_via_obligation.paw
 
 pub fn sum<I: IntoIterator<Item = T>, T: Add<T, Output = T>>(iter: I, zero: T) -> T {
-    let result = zero;
+    let mut result = zero;
     for value in iter {
         result = result + value;
     }

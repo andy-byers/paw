@@ -65,39 +65,39 @@ pub fn test_indirect_call_both_functions() {
     assert(call_call_both_functions(&i) == 123 + 42);
 }
 
-pub trait TestDefault {
+pub trait TestDefault: Sized {
     fn default() -> Self;
-    fn get(*self) -> str;
+    fn get(*self) -> *str;
 }
 
 struct TestDefaultStructA {
-    pub value: str,    
+    pub value: *str,    
 }
 
 impl TestDefault for TestDefaultStructA {
     fn default() -> Self {
         Self{value: "A"}
     }
-    fn get(*self) -> str {
+    fn get(*self) -> *str {
         self.value
     }
 }
 
 struct TestDefaultStructB {
-    pub value: str,    
+    pub value: *str,    
 }
 
 impl TestDefault for TestDefaultStructB {
     fn default() -> Self {
         Self{value: "B"}
     }
-    fn get(*self) -> str {
+    fn get(*self) -> *str {
         self.value
     }
 }
 
 // Type parameter "T" appears in the function body, but not the signature
-fn generics_not_in_signature<T: TestDefault>() -> str {
+fn generics_not_in_signature<T: TestDefault>() -> *str {
     T::default().get()
 }
 

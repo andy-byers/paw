@@ -8,18 +8,31 @@ use mem::sizeof;
 pub fn read<T>(ptr: *T) -> T;
 
 #[extern]
-pub fn write<T>(ptr: *T, value: T);
+pub fn write<T>(ptr: *mut T, value: T);
 
+// TODO: remove, use inherent method instead
 #[extern]
 pub fn add<T>(ptr: *T, offset: isize) -> *T;
+
+// TODO: remove, use inherent method instead
+#[extern]
+pub fn add_mut<T>(ptr: *mut T, offset: isize) -> *mut T;
 
 pub fn null<T>() -> *T {
     0 as *T
 }
 
+pub fn null_mut<T>() -> *mut T {
+    0 as *mut T
+}
+
 // Return an address that is both nonnull and suitably aligned for the given type T
 pub fn dangling<T>() -> *T {
-    16 as *T    
+    16 as *T
+}
+
+pub fn dangling_mut<T>() -> *mut T {
+    16 as *mut T
 }
 
 
@@ -31,13 +44,13 @@ pub fn equals<T>(lhs: *T, rhs: *T) -> bool {
     lhs as usize == rhs as usize
 }
 
-pub fn replace<T>(pointer: *T, value: T) -> T {
+pub fn replace<T>(pointer: *mut T, value: T) -> T {
     let result = read(pointer);
     write(pointer, value);
     result
 }
 
-pub fn swap<T>(first: *T, second: *T) {
+pub fn swap<T>(first: *mut T, second: *mut T) {
     write(second, replace(first, read(second)));
 }
 
@@ -47,22 +60,22 @@ fn api_check_extents(count: usize, element_size: usize) {
     }
 }
 
-pub fn copy<T>(src: *T, dest: *T, count: usize) -> *T {
+pub fn copy<T>(src: *T, dest: *mut T, count: usize) -> *mut T {
     api_check_extents(count, sizeof::<T>());
-    memmove(dest as *char, src as *char, 
-        count * sizeof::<T>()) as *T
+    memmove(dest as *mut char, src as *char, 
+        count * sizeof::<T>()) as *mut T
 }
 
-pub fn copy_nonoverlapping<T>(src: *T, dest: *T, count: usize) -> *T {
+pub fn copy_nonoverlapping<T>(src: *T, dest: *mut T, count: usize) -> *mut T {
     api_check_extents(count, sizeof::<T>());
-    memcpy(dest as *char, src as *char, 
-        count * sizeof::<T>()) as *T
+    memcpy(dest as *mut char, src as *char, 
+        count * sizeof::<T>()) as *mut T
 }
 
-pub fn write_bytes<T>(ptr: *T, value: char, count: usize) -> *T {
+pub fn write_bytes<T>(ptr: *mut T, value: char, count: usize) -> *mut T {
    api_check_extents(count, sizeof::<T>());
-    memset(ptr as *char, value, 
-        count * sizeof::<T>()) as *T
+    memset(ptr as *mut char, value, 
+        count * sizeof::<T>()) as *mut T
 }
 
 #[extern]
@@ -70,15 +83,16 @@ pub fn needs_drop<T>() -> bool;
 
 
 #[extern = "paw_ptr_memcpy"] 
-pub fn memcpy(dest: *char, src: *char, size: usize) -> *char;
+pub fn memcpy(dest: *mut char, src: *char, size: usize) -> *mut char;
 
 #[extern = "paw_ptr_memmove"] 
-pub fn memmove(dest: *char, src: *char, size: usize) -> *char;
+pub fn memmove(dest: *mut char, src: *char, size: usize) -> *mut char;
 
 #[extern = "paw_ptr_memset"] 
-pub fn memset(ptr: *char, value: char, size: usize) -> *char;
+pub fn memset(ptr: *mut char, value: char, size: usize) -> *mut char;
 
-pub fn memcmp(lhs: *char, rhs: *char, size: usize) -> int32 {
+// TODO: use libc function
+pub fn memcmp(mut lhs: *char, mut rhs: *char, size: usize) -> int32 {
     for i in 0..size {
         let a = *lhs as uint8;
         let b = *rhs as uint8;
@@ -99,3 +113,16 @@ pub fn memcmp(lhs: *char, rhs: *char, size: usize) -> int32 {
 #[extern] 
 pub fn strlen(string: *char) -> usize;
 
+pub trait Methods: Sized {
+    fn ptr_add(self, offset: isize) -> Self;
+}
+
+impl<T> Methods for *T {
+    #[extern = "paw_ptr_add"]
+    fn ptr_add(self, offset: isize) -> Self;
+}
+
+impl<T> Methods for *mut T {
+    #[extern = "paw_ptr_add"]
+    fn ptr_add(self, offset: isize) -> Self;
+}

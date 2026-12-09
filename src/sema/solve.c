@@ -173,7 +173,7 @@ void ir_solver_add_well_formed_obligation(IrSolver *S, DeclId did, IrGenericArgs
 #define ENSURE_TRAIT_IS_WELL_FORMED(S_, Trait_, Cause_) \
     ir_solver_add_well_formed_obligation(S_, (Trait_)->did, (Trait_)->args, Cause_)
 
-void ir_solver_add_impl_trait_obligation(IrSolver *S, struct IrType *type, struct IrTrait *trait, struct IrObligationCause cause)
+void ir_solver_add_impl_trait_obligation(IrSolver *S, IrType *type, IrTrait *trait, struct IrObligationCause cause)
 {
     IrObligations_push(S->obligations, (struct IrObligation){
             .kind = IR_OBLIGATION_IMPL_TRAIT,
@@ -308,6 +308,7 @@ DEFINE_LIST(Candidates, struct Candidate)
 
 static enum IrSolverStatus type_implements_trait(IrSolver *S, IrType *self, IrTrait *impl_trait, struct IrObligationCause cause)
 {
+    struct Compiler *C = S->C;
     IrSolver *cursor = S;
     while (cursor != NULL) {
         if (matches_impl_predicate(cursor, self, impl_trait))
@@ -315,7 +316,14 @@ static enum IrSolverStatus type_implements_trait(IrSolver *S, IrType *self, IrTr
         cursor = cursor->outer;
     }
 
-    struct Compiler *C = S->C;
+    {
+        DeclId const sized = C->core_traits[CORE_TRAIT_SIZED];
+        if (P_ID_EQUALS(impl_trait->did, sized))
+            return ir_is_sized(C, self)
+                ? IR_SOLVER_SOLVED
+                : IR_SOLVER_ERROR;
+    }
+
     Candidates *candidates = Candidates_new(ALLOCATOR_OF(C));
 
     // add instantiated trait type from trait impl blocks where the context type is
@@ -490,14 +498,14 @@ struct IrSolverResult ir_solver_solve(IrSolver *S)
 
                     if (IrIsInfer(type)) {
                         struct IrInfer const *infer = IrGetInfer(type);
-                        enum CoreTrait const LOWER_BOUND = CORE_TRAIT_EQ;
-                        enum CoreTrait const upper_bound = infer->ikind == IR_INFER_INTEGER ? NUM_CORE_TRAITS :
-                            infer->ikind == IR_INFER_FLOAT ? CORE_TRAIT_MOD + 1 : LOWER_BOUND;
-                        enum CoreTrait const core_trait = check_core_trait_in_range(S->C, trait->did, LOWER_BOUND, upper_bound);
-                        if (core_trait != NUM_CORE_TRAITS) {
-                            paw_assert(trait->args->count == 2);
-                            IrType *rhs = IrGenericArg_get_type(IrGenericArgs_get(trait->args, 1));
-                            solved = unify_types(S->U, type, rhs) == 0;
+                        if (infer->ikind != IR_INFER_TYPE) {
+                            enum CoreTrait const core_trait = check_core_trait_in_range(S->C, trait->did, CORE_TRAIT_EQ,
+                                    infer->ikind == IR_INFER_INTEGER ? NUM_CORE_TRAITS : CORE_TRAIT_MOD + 1);
+                            if (core_trait != NUM_CORE_TRAITS) {
+                                paw_assert(trait->args->count == 2);
+                                IrType *rhs = IrGenericArg_get_type(IrGenericArgs_get(trait->args, 1));
+                                solved = unify_types(S->U, type, rhs) == 0;
+                            }
                         }
                         break;
                     }
@@ -726,28 +734,32 @@ static void add_predicates(IrSolver *S, DeclId did, struct Substitution subst, P
     if (PredicateCache_insert(cache, did, NULL))
         return;
 
-    IrConstraints const *bounds = ir_get_constraints(S->C, did);
-    if (bounds == NULL) return;
+    IrConstraints const *constraints = ir_get_constraints(S->C, did);
+    if (constraints == NULL) return;
 
-    LIST_XFOREACH (bounds, struct IrConstraint const, p) {
-        switch (p->kind) {
-            case IR_CONSTRAINT_IMPL_TRAIT: {
-                IrType *type = substitute_type(S->C, p->impl.type, subst);
-                IrTrait *trait = substitute_trait(S->C, p->impl.trait, subst);
-                type = normalize_type(S->U, type);
-                trait = ir_normalize_trait(S->C, trait);
-                ir_solver_add_predicate(S, type, trait, cause);
+    IrConstraints *const *pp = IrConstraintsMap_get(S->C->ir_predicates, did);
+    IrConstraints const *bounds[] = {constraints, pp != NULL ? *pp : NULL, NULL};
+    for (unsigned i = 0; bounds[i] != NULL; ++i) {
+        LIST_XFOREACH (bounds[i], struct IrConstraint const, p) {
+            switch (p->kind) {
+                case IR_CONSTRAINT_IMPL_TRAIT: {
+                    IrType *type = substitute_type(S->C, p->impl.type, subst);
+                    IrTrait *trait = substitute_trait(S->C, p->impl.trait, subst);
+                    type = normalize_type(S->U, type);
+                    trait = ir_normalize_trait(S->C, trait);
+                    ir_solver_add_predicate(S, type, trait, cause);
 
-                add_supertrait_constraints(S, trait, cause);
-                break;
-            }
-            case IR_CONSTRAINT_TYPE_EQUALS: {
-                IrType *lhs = substitute_type(S->C, p->eq.lhs, subst);
-                IrType *rhs = substitute_type(S->C, p->eq.rhs, subst);
-                lhs = normalize_type(S->U, lhs);
-                rhs = normalize_type(S->U, rhs);
-                ir_solver_add_norm_target(S, lhs, rhs, cause);
-                break;
+                    add_supertrait_constraints(S, trait, cause);
+                    break;
+                }
+                case IR_CONSTRAINT_TYPE_EQUALS: {
+                    IrType *lhs = substitute_type(S->C, p->eq.lhs, subst);
+                    IrType *rhs = substitute_type(S->C, p->eq.rhs, subst);
+                    lhs = normalize_type(S->U, lhs);
+                    rhs = normalize_type(S->U, rhs);
+                    ir_solver_add_norm_target(S, lhs, rhs, cause);
+                    break;
+                }
             }
         }
     }

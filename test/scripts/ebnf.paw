@@ -19,13 +19,13 @@ use string_builder;
 
 const CHUNK_SIZE: int64 = 1 << 12;
 
-fn read_to_string(path: str) -> io::Result<String> {
+fn read_to_string(path: *str) -> io::Result<String> {
     let file = io::File::open(path, "r")?;
 
     let chunk = List::<char>::with_length(CHUNK_SIZE);
     let result = string_builder::Builder::new();
     loop {
-        match file.read(chunk.to_slice())? {
+        match file.read(chunk.as_slice())? {
             0 => return Ok(result.string()),
             n => result.append(chunk),
         };
@@ -67,12 +67,12 @@ impl SourceLoc {
 struct Scanner {
     token: Token,
     location: SourceLoc,
-    source: str,
+    source: *str,
     index: usize,
 }
 
 impl Scanner {
-    pub fn new(source: str) -> Self {
+    pub fn new(source: *str) -> Self {
         let location = SourceLoc{line: 0, column: 0};
         let scanner = Self{
             token: Token{kind: TokenKind::Eof, data: "", location},
@@ -163,11 +163,11 @@ impl Scanner {
         }
     }
 
-    fn new_token(self, location: SourceLoc, kind: TokenKind, data: str) -> Token {
+    fn new_token(self, location: SourceLoc, kind: TokenKind, data: *str) -> Token {
         Token{data: data, kind, location}
     }
 
-    fn new_error(self, location: SourceLoc, kind: TokenErrorKind, data: str) -> Token {
+    fn new_error(self, location: SourceLoc, kind: TokenErrorKind, data: *str) -> Token {
         self.new_token(location, TokenKind::Error(kind), data)
     }
 
@@ -273,7 +273,7 @@ struct Token {
 }
 
 impl fmt::Display for Token {
-    fn fmt(*self, f: *fmt::Formatter) -> fmt::Result<()> {
+    fn fmt(*self, f: *mut fmt::Formatter) -> fmt::Result<()> {
         match self.kind {
             TokenKind::Ident => f.write(self.data),
             TokenKind::String => {
@@ -378,7 +378,7 @@ enum TokenErrorKind {
 }
 
 impl TokenErrorKind {
-//    pub fn to_str(self) -> str {
+//    pub fn to_str(self) -> *str {
 //        match self {
 //            TokenErrorKind::UnknownToken => "unknown token",
 //            TokenErrorKind::UnterminatedString => "unterminated string",
@@ -420,7 +420,7 @@ impl ParseError {
 
 enum ParseErrorKind {
     UnterminatedComment,
-    UnterminatedString(str),
+    UnterminatedString(*str),
 
     ExpectedToken(TokenKind, Token),
     UnexpectedToken(Token),
@@ -456,7 +456,7 @@ impl Grammer {
 }
 
 struct Production {
-    pub ident: str,
+    pub ident: *str,
     pub expr: Expression,
 }
 
@@ -709,7 +709,7 @@ impl Parser {
     }
 }
 
-fn foreach_ident(expr: Expression, callback: fn(str)) {
+fn foreach_ident(expr: Expression, callback: fn(*str)) {
     for Alternative{terms} in expr.alts {
         for t in terms {
             match t {
@@ -729,7 +729,7 @@ enum Analysis {
     Ok(HashMap<String, Expression>),
 }
 
-fn analyze_definitions(g: Grammer, reserved: HashMap<str, ()>) -> Analysis {
+fn analyze_definitions(g: Grammer, reserved: HashMap<*str, ()>) -> Analysis {
     let idents = HashMap::new();
     let result = HashMap::new();
 
@@ -780,24 +780,24 @@ impl Verbosity {
 
 struct App {
     pub verbosity: Verbosity,
-    pub program_name: str,
+    pub program_name: *str,
 }
 
 impl App {
-    pub fn new(program_name: str) -> Self {
+    pub fn new(program_name: *str) -> Self {
         Self{
             verbosity: Verbosity::Verbose,
             program_name,
         }
     }
 
-    pub fn info(self, message: str) {
+    pub fn info(self, message: *str) {
         if self.verbosity.should_print_info() {
             io::println(message);
         }
     }
 
-    pub fn error(self, message: str) -> ! {
+    pub fn error(self, message: *str) -> ! {
         let parts = self.program_name.split("/");
         panic(f"\{parts[-1]}: \{message}\n".unwrap());
     }
@@ -812,7 +812,7 @@ const TEST_OK: int64 = 0;
 const TEST_PARSE_ERROR: int64 = -1;
 const TEST_ANALYSIS_ERROR: int64 = -2;
 
-fn test_check(source: str) -> int64 {
+fn test_check(source: *str) -> int64 {
     let builtins = HashMap::new();
     let scanner = Scanner::new(source);
     let parser = Parser::new();
@@ -825,7 +825,7 @@ fn test_check(source: str) -> int64 {
     }
 }
 
-fn test_expect(name: str, source: str, result: int64) -> fmt::Result<()> {
+fn test_expect(name: *str, source: *str, result: int64) -> fmt::Result<()> {
     if test_check(source) != result {
         panic(f"failed testcase \"\{name}\""?);
     }

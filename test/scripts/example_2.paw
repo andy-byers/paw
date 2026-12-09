@@ -20,7 +20,7 @@ impl<T> From<T> for Wrapper<T> {
 }
 
 fn transform<I: IntoIterator<Item = A>, A: Into<B>, B: Add<B, Output = B>>(iter: I, zero: B) -> B {
-    let result = zero;
+    let mut result = zero;
     for value in iter {
         result = result + value.into();
     }

@@ -27,6 +27,7 @@
     X(LogicalExpr) \
     X(PathExpr) \
     X(TryExpr) \
+    X(AddrOfExpr) \
     X(UnOpExpr) \
     X(BinOpExpr) \
     X(ClosureExpr) \
@@ -152,7 +153,13 @@ struct HirField {
 };
 
 struct HirGenericBound {
+    paw_Bool is_maybe;
     struct HirPath path;
+};
+
+enum HirMutability {
+    HIR_IMMUTABLE,
+    HIR_MUTABLE,
 };
 
 enum HirTypeKind {
@@ -171,7 +178,7 @@ struct HirTypeHeader {
 
 struct HirRefType {
     HIR_TYPE_HEADER;
-    paw_Bool is_mut : 1;
+    enum HirMutability mut;
     struct HirType *type;
 };
 
@@ -281,7 +288,7 @@ static struct HirType *hir_new_infer_type(struct Hir *hir, struct SourceSpan spa
     return t;
 }
 
-static struct HirType *hir_new_ref_type(struct Hir *hir, struct SourceSpan span, NodeId id, struct HirType *type, paw_Bool is_mut)
+static struct HirType *hir_new_ref_type(struct Hir *hir, struct SourceSpan span, NodeId id, struct HirType *type, enum HirMutability mut)
 {
     struct HirType *t = hir_new_type(hir);
     t->RefType_ = (struct HirRefType){
@@ -289,7 +296,7 @@ static struct HirType *hir_new_ref_type(struct Hir *hir, struct SourceSpan span,
         .span = span,
         .kind = kHirRefType,
         .type = type,
-        .is_mut = is_mut,
+        .mut = mut,
     };
     hir_register_node(hir, id, t);
     return t;
@@ -466,6 +473,7 @@ struct HirFieldDecl {
 struct HirParamDecl {
     HIR_DECL_HEADER;
     paw_Bool is_self : 1;
+    enum HirMutability mut;
     struct HirIdent ident;
     struct HirType *tag;
 };
@@ -673,7 +681,7 @@ static struct HirDecl *hir_new_field_decl(struct Hir *hir, struct SourceSpan spa
     return d;
 }
 
-static struct HirDecl *hir_new_param_decl(struct Hir *hir, struct SourceSpan span, NodeId id, DeclId did, struct HirIdent ident, struct HirType *tag)
+static struct HirDecl *hir_new_param_decl(struct Hir *hir, struct SourceSpan span, NodeId id, DeclId did, struct HirIdent ident, struct HirType *tag, enum HirMutability mut)
 {
     struct HirDecl *d = hir_new_decl(hir);
     d->ParamDecl_ = (struct HirParamDecl){
@@ -683,6 +691,7 @@ static struct HirDecl *hir_new_param_decl(struct Hir *hir, struct SourceSpan spa
         .kind = kHirParamDecl,
         .ident = ident,
         .tag = tag,
+        .mut = mut,
     };
     hir_register_node(hir, id, d);
     hir_register_decl(hir, did, d);
@@ -800,6 +809,12 @@ struct HirFieldExpr {
         struct HirIdent ident;
     };
     struct HirExpr *value;
+};
+
+struct HirAddrOfExpr {
+    HIR_EXPR_HEADER;
+    enum HirMutability mut;
+    struct HirExpr *target;
 };
 
 struct HirUnOpExpr {
@@ -1124,6 +1139,20 @@ static struct HirExpr *hir_new_keyed_field_expr(struct Hir *hir, struct SourceSp
         .key = key,
         .value = value,
         .fid = -1,
+    };
+    hir_register_node(hir, id, e);
+    return e;
+}
+
+static struct HirExpr *hir_new_addrof_expr(struct Hir *hir, struct SourceSpan span, NodeId id, struct HirExpr *target, enum HirMutability mut)
+{
+    struct HirExpr *e = hir_new_expr(hir);
+    e->AddrOfExpr_ = (struct HirAddrOfExpr){
+        .id = id,
+        .span = span,
+        .kind = kHirAddrOfExpr,
+        .target = target,
+        .mut = mut,
     };
     hir_register_node(hir, id, e);
     return e;
@@ -1502,6 +1531,7 @@ struct HirOrPat {
 
 struct HirDerefPat {
     HIR_PAT_HEADER;
+    enum HirMutability mut;
     struct HirPat *pointee;
 };
 
@@ -1534,6 +1564,8 @@ struct HirTuplePat {
 struct HirBindingPat {
     HIR_PAT_HEADER;
     paw_Bool is_ref : 1;
+    enum HirMutability ref_mut;
+    enum HirMutability mut;
     struct HirIdent ident;
 };
 
@@ -1583,13 +1615,14 @@ static struct HirPat *hir_new_or_pat(struct Hir *hir, struct SourceSpan span, No
     return p;
 }
 
-static struct HirPat *hir_new_deref_pat(struct Hir *hir, struct SourceSpan span, NodeId id, struct HirPat *pointee)
+static struct HirPat *hir_new_deref_pat(struct Hir *hir, struct SourceSpan span, NodeId id, struct HirPat *pointee, enum HirMutability mut)
 {
     struct HirPat *p = hir_new_pat(hir);
     p->DerefPat_ = (struct HirDerefPat){
         .id = id,
         .span = span,
         .kind = kHirDerefPat,
+        .mut = mut,
         .pointee = pointee,
     };
     hir_register_node(hir, id, p);
@@ -1653,13 +1686,30 @@ static struct HirPat *hir_new_tuple_pat(struct Hir *hir, struct SourceSpan span,
     return p;
 }
 
-static struct HirPat *hir_new_binding_pat(struct Hir *hir, struct SourceSpan span, NodeId id, struct HirIdent ident)
+static struct HirPat *hir_new_value_binding_pat(struct Hir *hir, struct SourceSpan span, NodeId id, struct HirIdent ident, enum HirMutability mut)
 {
     struct HirPat *p = hir_new_pat(hir);
     p->BindingPat_ = (struct HirBindingPat){
         .id = id,
         .span = span,
         .kind = kHirBindingPat,
+        .ident = ident,
+        .mut = mut,
+    };
+    hir_register_node(hir, id, p);
+    return p;
+}
+
+static struct HirPat *hir_new_ref_binding_pat(struct Hir *hir, struct SourceSpan span, NodeId id, struct HirIdent ident, enum HirMutability mut, enum HirMutability ref_mut)
+{
+    struct HirPat *p = hir_new_pat(hir);
+    p->BindingPat_ = (struct HirBindingPat){
+        .id = id,
+        .span = span,
+        .kind = kHirBindingPat,
+        .is_ref = PAW_TRUE,
+        .ref_mut = ref_mut,
+        .mut = mut,
         .ident = ident,
     };
     hir_register_node(hir, id, p);
@@ -1885,7 +1935,7 @@ struct HirExpr *hir_copy_expr(struct Hir *hir, struct HirExpr *expr);
 
 struct IrTypeList *hir_collect_decl_types(struct Compiler *C, struct HirDeclList *list);
 
-char const *hir_print_path(struct Compiler *C, struct HirPath *path);
+Str const *hir_print_path(struct Compiler *C, struct HirPath path);
 
 char const *hir_dump(struct Hir *hir);
 

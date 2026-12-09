@@ -41,7 +41,7 @@ pub fn test_variables() {
 }
 
 pub fn check_ifelse(cond: bool) -> int64 {
-    let r = 0;
+    let mut r = 0;
     if cond {
         r = 1;
     } else {
@@ -57,7 +57,7 @@ pub fn test_ifelse() {
 }
 
 pub fn check_ifelse_chain(i: int64) -> int64 {
-    let r = 0;
+    let mut r = 0;
     if i == 0 {
         r = 1;
     } else if i == 1 {
@@ -77,7 +77,7 @@ pub fn test_ifelse_chain() {
 }
 
 pub fn check_longer_ifelse_chain(i: int64) -> int64 {
-    let r = 0;
+    let mut r = 0;
     if i == 0 {
         r = 1;
     } else if i == 1 {
@@ -99,7 +99,7 @@ pub fn test_longer_ifelse_chain() {
 }
 
 pub fn check_guard(cond: bool) -> int64 {
-    let r = 0;
+    let mut r = 0;
     if cond {
         r = 1;
     }
@@ -113,7 +113,7 @@ pub fn test_guard() {
 }
 
 pub fn check_lifetime_hole(b: bool) -> int64 {
-    let r = 0;
+    let mut r = 0;
     if b { r = 1; }
     else { r = r + 2; }
     return r;
@@ -126,8 +126,8 @@ pub fn test_lifetime_hole() {
 }
 
 pub fn check_while(n: int64) -> int64 {
-    let r = 0;
-    let i = 0;
+    let mut r = 0;
+    let mut i = 0;
     while i < n {
         r = r + 1;
         i = i + 1;
@@ -143,10 +143,10 @@ pub fn test_while() {
 }
 
 pub fn check_nested_while(n: int64, m: int64) -> int64 {
-    let r = 0;
-    let i = 0;
+    let mut r = 0;
+    let mut i = 0;
     while i < n {
-        let j = 0;
+        let mut j = 0;
         while j < m {
             r = r + 1;
             j = j + 1;
@@ -169,8 +169,8 @@ pub fn test_nested_while() {
 }
 
 pub fn check_while_ifelse(n: int64, cond: bool) -> int64 {
-    let r = 0;
-    let i = 0;
+    let mut r = 0;
+    let mut i = 0;
     while i < n {
         if cond { 
             r = r;
@@ -192,8 +192,8 @@ pub fn test_while_ifelse() {
 }
 
 pub fn check_while_guard(n: int64, cond: bool) -> int64 {
-    let r = 0;
-    let i = 0;
+    let mut r = 0;
+    let mut i = 0;
     while i < n {
         if cond { 
             r = r + 1; 
@@ -213,7 +213,7 @@ pub fn test_while_guard() {
 #[test]
 pub fn test_while_cond_var_unused_in_body() {
     let n = 42;
-    let m = 0;
+    let mut m = 0;
     // "n" is used in the loop header but not in the body, meaning it must be
     // live for the entire body so it can be used in subsequent iterations.
     // Otherwise, "n" may be overwritten before it is used in the second check.
@@ -223,8 +223,8 @@ pub fn test_while_cond_var_unused_in_body() {
 }
 
 pub fn check_break(b: int64) -> int64 {
-    let r = 0;
-    let i = 0;
+    let mut r = 0;
+    let mut i = 0;
     while i < 10 {
         if i == b { 
             break; 
@@ -252,7 +252,7 @@ pub fn test_break() {
 pub fn test_unconditional_break() {
     while true { break; }
 
-    let r = 0;
+    let mut r = 0;
     while r < 10 {
         r = r + 1;
         break;
@@ -261,8 +261,8 @@ pub fn test_unconditional_break() {
 }
 
 pub fn check_continue(b: int64) -> int64 {
-    let r = 0;
-    let i = 0;
+    let mut r = 0;
+    let mut i = 0;
     while i < 10 {
         if i >= b { 
             i = i + 1;
@@ -289,7 +289,7 @@ pub fn test_continue() {
 
 #[test]
 pub fn test_unconditional_continue() {
-    let i = 0;
+    let mut i = 0;
     while i < 10 { 
         i = i + 10;
         continue; 
@@ -397,7 +397,7 @@ use array;
 
 #[test]
 pub fn shadow_with_induction_var() {
-    let i = 0;
+    let mut i = 0;
     let x = [1, 2, 3];
     for x in x { i += 1; assert(x == i) }
     assert(i == 3);

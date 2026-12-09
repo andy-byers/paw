@@ -171,9 +171,11 @@ struct Compiler {
     struct IrDefKinds *ir_def_kinds;
     struct IrGenericTypes *ir_generic_args; // TODO: rename, these are binders for polymorphic decls
     struct IrConstraintsMap *ir_constraints;
+    struct IrConstraintsMap *ir_predicates;
     struct IrAssocItemMap *ir_assoc_items;
     struct IrDeclArgs *ir_decl_args;
     struct IrTraitBounds *ir_trait_bounds;
+    struct IrAdjustmentMap *ir_adjustments;
     struct IrPendingConstants *pending_constants;
     struct IrResolvedConstants *resolved_constants;
     struct IrObligations *const_obligations;

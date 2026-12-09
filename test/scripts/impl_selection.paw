@@ -1,127 +1,4 @@
-//// impl_selection.paw
-//
-//use list::List;
-//
-//pub trait Key {
-//    fn key(self) -> int64;
-//}
-//
-//struct Type<T> {
-//    pub value: T,
-//}
-//
-//impl<Ty: Key> Key for Type<List<Ty>> {
-//    fn key(self) -> int64 { 
-//        let result = 0;
-//        for elem in &self.value {
-//            result += elem.key();
-//        }
-//        result
-//    }
-//}
-//
-//impl<X, Y> Key for Type<(X, Y)> {
-//    fn key(self) -> int64 { 42 }
-//}
-//
-//fn key<T: Key>(t: T) -> int64 {
-//    t.key()
-//}
-//
-//fn unary_list<T>(t: T) -> List<T> {
-//    let list = List::new();
-//    list.push(t).unwrap();
-//    list
-//}
-//
-//#[test]
-//pub fn test_monomorphic() {
-//    let k = key(Type{value: (1, "2")});
-//    assert(k == 42);
-//
-//    let k = key(Type{value: (("",), unary_list(1))});
-//    assert(k == 42);
-//
-//    let k = key(Type{value: unary_list(1)});
-//    assert(k == 12);
-//
-//    let strings = List::new();
-//    strings.push("100").unwrap();
-//    strings.push("20").unwrap();
-//    strings.push("3").unwrap();
-//    let k = key(strings);
-//    assert(k == 123);
-//
-//    let string_lists = List::new();
-//    string_lists.push({
-//        let inner = List::new();
-//        inner.push("1").unwrap();
-//        inner
-//    }).unwrap();
-//    string_lists.push({
-//        let inner = List::new();
-//        inner.push("2").unwrap();
-//        inner.push("30").unwrap();
-//        inner
-//    }).unwrap();
-//    let k = key(Type{value: string_lists});
-//    assert(k == 33);
-//}
-//
-//impl Key for int64 {
-//    fn key(self) -> int64 { 
-//        self 
-//    }
-//}
-//
-//impl Key for List<str> {
-//    fn key(self) -> int64 {  
-//        let result = 0;
-//        for elem in self {
-//            result += elem.parse_int().unwrap();
-//        }
-//        result
-//    }
-//}
-//
-//
-//pub trait Merge<K: Key> {
-//    fn merge(self, rhs: K) -> int64;
-//}
-//
-//impl<K: Key> Merge<K> for int64 {
-//    fn merge(self, rhs: K) -> int64 {
-//        self + rhs.key()
-//    }
-//}
-//
-//impl<K: Key> Merge<K> for List<K> {
-//    fn merge(self, rhs: K) -> int64 {
-//        let r = 0;
-//        for elem in self {
-//            r = r.merge(elem);
-//        }
-//        r.merge(rhs)
-//    }
-//}
-//
-//fn sequential_list(n: int64) -> List<int64> {
-//    let seq = List::new();
-//    seq.reserve(n).unwrap();
-//    for i in 1..=n {
-//        seq.push(i).unwrap();
-//    }
-//    seq
-//}
-//
-//#[test]
-//pub fn test_polymorphic() {
-//    assert(List::new().merge(1) == 1);
-//    assert(sequential_list(1).merge(2) == 1 + 2);
-//    assert(sequential_list(2).merge(3) == 1 + 2 + 3);
-//}
-//
-
+// impl_selection.paw
 
 use list::List;
 
@@ -139,9 +16,9 @@ impl Key for int64 {
     }
 }
 
-impl Key for List<str> {
+impl Key for List<*str> {
     fn key(self) -> int64 {  
-        let result = 0;
+        let mut result = 0;
         for elem in self {
             result += elem.parse_int().unwrap();
         }
@@ -151,7 +28,7 @@ impl Key for List<str> {
 
 impl<Ty: Key> Key for Type<List<Ty>> {
     fn key(self) -> int64 { 
-        let result = 0;
+        let mut result = 0;
         for elem in &self.value {
             result += elem.key();
         }
@@ -168,7 +45,7 @@ fn key<T: Key>(t: T) -> int64 {
 }
 
 fn unary_list<T>(t: T) -> List<T> {
-    let list = List::new();
+    let mut list = List::new();
     list.push(t).unwrap();
     list
 }
@@ -179,9 +56,9 @@ pub fn test_polymorphic() {
     let k = key(strings);
     assert(k == 123);
 
-    let string_lists = List::<List<_>>::new();
+    let mut string_lists = List::<List<_>>::new();
     string_lists.push({
-        let inner = List::new();
+        let mut inner = List::new();
         inner.push("1").unwrap();
         inner
     });

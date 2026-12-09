@@ -232,7 +232,7 @@ static IrConst *fold_const(struct IrTypeFolder *F, IrConst *k)
 static IrType *FoldPtr(struct IrTypeFolder *F, struct IrPtr *t)
 {
     IrType *pointee = FoldType(F, t->pointee);
-    return ir_new_ptr(F->C, pointee);
+    return ir_new_ptr(F->C, pointee, t->mut);
 }
 
 static IrType *FoldAdt(struct IrTypeFolder *F, struct IrAdt *t)

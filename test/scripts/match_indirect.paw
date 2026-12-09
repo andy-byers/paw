@@ -1,39 +1,40 @@
 // match_indirect.paw
 
-fn modify_scalar(i: *int64) {
+fn modify_scalar(i: *mut int64) {
     match i {
-        *-1 => (),
-        *&p => *p = 123,
+        *mut -1 => (),
+// TODO: the following should work: *mut &mut p => *p = 123,
+        p => *p = 123,
     }
 }
 
 #[test]
 pub fn test_modify_scalar() {
-    let i = 1;
-    modify_scalar(&i);
+    let mut i = 1;
+    modify_scalar(&mut i);
     assert(i == 123);
 
-    let i = -1;
-    modify_scalar(&i);
+    let mut i = -1;
+    modify_scalar(&mut i);
     assert(i == -1);
 }
 
-fn modify_tuple(t: *(int64, int64)) {
+fn modify_tuple(t: *mut (int64, int64)) {
     match t {
-        *(10, &b) => *b = 20,
-        *(&a, &b) => {*a = 100; *b = 200},
+        *mut (10, &mut b) => *b = 20,
+        *mut (&mut a, &mut b) => {*a = 100; *b = 200},
     }
 }
 
 #[test]
 pub fn test_modify_tuple() {
-    let t = (10, 0);
-    modify_tuple(&t);
+    let mut t = (10, 0);
+    modify_tuple(&mut t);
     assert(t.0 == 10);
     assert(t.1 == 20);
 
-    let t = (0, 0);
-    modify_tuple(&t);
+    let mut t = (0, 0);
+    modify_tuple(&mut t);
     assert(t.0 == 100);
     assert(t.1 == 200);
 }
@@ -43,76 +44,76 @@ struct Struct<A, B> {
     b: B,
 }
 
-fn modify_struct(s: *Struct<int64, float64>) {
+fn modify_struct(s: *mut Struct<int64, float64>) {
     match s {
-        *Struct{a: 1, b: &b} => {*b = 2.3},
-        *Struct{a: &a, b: &b} => {*a = -1; *b = -2.3},
+        *mut Struct{a: 1, b: &mut b} => {*b = 2.3},
+        *mut Struct{a: &mut a, b: &mut b} => {*a = -1; *b = -2.3},
     }
 }
 
 #[test]
 pub fn test_modify_struct() {
-    let s = Struct{a: 1, b: 0.0};
-    modify_struct(&s);
+    let mut s = Struct{a: 1, b: 0.0};
+    modify_struct(&mut s);
     assert(s.a == 1);
     assert(s.b == 2.3);
 
-    let s = Struct{a: 0, b: 0.0};
-    modify_struct(&s);
+    let mut s = Struct{a: 0, b: 0.0};
+    modify_struct(&mut s);
     assert(s.a == -1);
     assert(s.b == -2.3);
 }
 
-fn modify_variant(o: *Option<int64>) {
+fn modify_variant(o: *mut Option<int64>) {
     match o {
-        *Some(&p) => *p = 42,
-        *None => (),
+        *mut Some(&mut p) => *p = 42,
+        *mut None => (),
     }
 }
 
 #[test]
 pub fn test_modify_variant() {
-    let o = Some(123);
-    modify_variant(&o);
+    let mut o = Some(123);
+    modify_variant(&mut o);
     match o {
         // NOTE: reference to field of copy
-        Some(&i) => *i = -1,
+        Some(&mut i) => *i = -1,
         None => (),
     }
     assert(o.unwrap() == 42);
 }
 
-fn modify_nested(t: *(int64, *Struct<int64, *Option<int64>>)) {
+fn modify_nested(t: *mut (int64, *mut Struct<int64, *mut Option<int64>>)) {
     match t {
-        *(1, *Struct{a: &b, b: *Some(&c)}) if *b == 2 && *c == 3 
+        *mut (1, *mut Struct{a: &mut b, b: *mut Some(&mut c)}) if *b == 2 && *c == 3 
             => {*b = 23; *c = 123},
-        *(a, *Struct{a: b, b: c}) if c.is_some() => *c = None,
-        *(&a, *&b) => {*a = -1; *b = Struct{a: -2, b: b.b}},
+        *mut (a, *mut Struct{a: b, b: c}) if c.is_some() => *c = None,
+        *mut (&mut a, *mut &mut b) => {*a = -1; *b = Struct{a: -2, b: b.b}},
     }
 }
 
 #[test]
 pub fn test_modify_nested() {
-    let o = Some(3);
-    let s = Struct{a: 2, b: &o};
-    let t = (1, &s);
-    modify_nested(&t);
+    let mut o = Some(3);
+    let mut s = Struct{a: 2, b: &mut o};
+    let mut t = (1, &mut s);
+    modify_nested(&mut t);
     assert(t.0 == 1);
     assert(s.a == 23);
     assert(o.unwrap() == 123);
 
-    let o = Some(0);
-    let s = Struct{a: 0, b: &o};
-    let t = (0, &s);
-    modify_nested(&t);
+    let mut o = Some(0);
+    let mut s = Struct{a: 0, b: &mut o};
+    let mut t = (0, &mut s);
+    modify_nested(&mut t);
     assert(t.0 == 0);
     assert(s.a == 0);
     assert(o.is_none());
 
-    let o = None;
-    let s = Struct{a: 0, b: &o};
-    let t = (0, &s);
-    modify_nested(&t);
+    let mut o = None;
+    let mut s = Struct{a: 0, b: &mut o};
+    let mut t = (0, &mut s);
+    modify_nested(&mut t);
     assert(t.0 == -1);
     assert(s.a == -2);
     assert(o.is_none());
@@ -124,7 +125,7 @@ pub fn test_modify_copy() {
     match o {
         // NOTE: `p` is a reference to a field of a copy of `o`, so the
         //   assignment here does not change the value of local `o`.
-        Some(&p) => *p = -1,
+        Some(&mut p) => *p = -1,
         None => (),
     }
     assert(o.unwrap() == 123);

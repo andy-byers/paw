@@ -3,21 +3,21 @@
 use list::List;
 
 fn L<T>(value: T) -> List<T> {
-    let result = List::new();
+    let mut result = List::new();
     result.push(value).unwrap();
     result
 }
 
-fn LN<const N: usize, T>(values: [N]T) -> List<T> {
-    let result = List::new();
+fn LN<const N: usize, T>(values: [T; N]) -> List<T> {
+    let mut result = List::new();
     for value in values {
         result.push(value).unwrap();
     }
     result
 }
 
-fn concat_lists<const N: usize, T>(lists: [N]List<T>) -> List<T> {
-    let result = List::new();
+fn concat_lists<const N: usize, T>(lists: [List<T>; N]) -> List<T> {
+    let mut result = List::new();
     for list in lists {
         for value in list {
             result.push(value).unwrap();
@@ -28,7 +28,7 @@ fn concat_lists<const N: usize, T>(lists: [N]List<T>) -> List<T> {
 
 #[test]
 pub fn push_and_pop() {
-    let v = List::new();
+    let mut v = List::new();
     v.push(v.len()).unwrap();
     v.push(v.len()).unwrap();
 
@@ -43,7 +43,7 @@ pub fn push_and_pop() {
 }
 
 fn list_from_iterator<I: IntoIterator>(iter: I) -> List<I::Item> {
-    let list = List::new();
+    let mut list = List::new();
     for value in iter {
         list.push(value).unwrap();
     }
@@ -56,16 +56,16 @@ fn test_list(n: int64) -> List<int64> {
 
 #[test]
 pub fn iterate_over_empty_list() {
-    let list = List::<int64>::new();
-    let iter = list.into_iter();
+    let mut list = List::<int64>::new();
+    let mut iter = list.into_iter();
     assert(iter.next().is_none());
     assert(iter.next().is_none());
 }
 
 #[test]
 pub fn iterate_over_nonempty_list() {
-    let list = test_list(3);
-    let iter = list.into_iter();
+    let mut list = test_list(3);
+    let mut iter = list.into_iter();
     assert(iter.next().unwrap() == 1);
     assert(iter.next().unwrap() == 2);
     assert(iter.next().unwrap() == 3);
@@ -75,20 +75,20 @@ pub fn iterate_over_nonempty_list() {
 
 #[test]
 pub fn extend_list_with_list() {
-    let list = List::new();
+    let mut list = List::new();
     list.push("a").unwrap();
     list.push("b").unwrap();
     list.push("c").unwrap();
 
-    let list2 = List::new();
+    let mut list2 = List::new();
     list2.extend(&list).unwrap();
     assert(list2[0] == "a");
     assert(list2[1] == "b");
     assert(list2[2] == "c");
 
-    let list2 = List::new();
+    let mut list2 = List::new();
     list2.push("x").unwrap();
-    list2.extend_from_slice(list.to_slice()).unwrap();
+    list2.extend_from_slice(list.as_slice()).unwrap();
     assert(list2[0] == "x");
     assert(list2[1] == "a");
     assert(list2[2] == "b");
@@ -141,7 +141,7 @@ pub fn create_from_array() {
 
 #[test]
 pub fn test_list_of_unit() {
-    let list = List::new();
+    let mut list = List::new();
     list.push(());
     let u = list[0];
 }
@@ -234,7 +234,7 @@ pub fn test_nesting() {
     ]));
 }
 
-fn check<T>(lists: [3]List<T>, counts: (usize, usize, usize)) {
+fn check<T>(lists: [List<T>; 3], counts: (usize, usize, usize)) {
     assert(counts.0 == lists[0].len());
     assert(counts.1 == lists[1].len());
     assert(counts.2 == lists[2].len());
@@ -281,7 +281,7 @@ pub fn test_empty_lists() {
 // goes out of scope
 #[test]
 pub fn test_infer_later() {
-    let a = List::new();
+    let mut a = List::new();
     assert(a.len() == 0);
     a.push(List::new()).unwrap();
     a[0].push(42).unwrap();
@@ -289,31 +289,31 @@ pub fn test_infer_later() {
 
 #[test]
 pub fn test_generic_ops() {
-    let a = List::new();
+    let mut a = List::new();
     assert(a.len() == 0);
     a.push(1);
 
     let a = List::new();
     let b = List::new();
-    let c = concat_lists([a, b]);
+    let mut c = concat_lists([a, b]);
     c.push(1);
 
     let a = List::new();
     let b = List::new();
     let c = List::new();
-    let d = concat_lists([a, b, c]);
+    let mut d = concat_lists([a, b, c]);
     d.push(1);
 }
 
 #[test]
 pub fn test_push() {
-    let list: List<int64> = List::new();
+    let mut list: List<int64> = List::new();
     list.push(1);
     list.push(2);
     list.push(3);
     check_eq(list, LN([1, 2, 3]));
 
-    let list = L(1);
+    let mut list = L(1);
     list.push(2);
     list.push(3);
     list.push(4);
@@ -322,7 +322,7 @@ pub fn test_push() {
 
 #[test]
 pub fn test_pop() {
-    let list = LN([1, 2, 3]);
+    let mut list = LN([1, 2, 3]);
     assert(3 == list.pop());
     assert(list.len() == 2);
     assert(2 == list.pop());
@@ -333,20 +333,20 @@ pub fn test_pop() {
 
 #[test]
 pub fn test_insert() {
-    let list: List<int64> = List::new();
+    let mut list: List<int64> = List::new();
     list.insert(0, 3);
     list.insert(0, 2);
     list.insert(0, 1);
     check_eq(list, LN([1, 2, 3]));
 
-    let list: List<int64> = LN([1, 2, 3]);
+    let mut list: List<int64> = LN([1, 2, 3]);
     list.insert(1, 4);
     list.insert(3, 5);
     list.insert(5, 6);
     check_eq(list, LN([1, 4, 2, 5, 3, 6]));
 }
 
-fn map_inplace<T: Copy>(f: fn(T) -> T, list: *List<T>) {
+fn map_inplace<T: Copy>(f: fn(T) -> T, list: *mut List<T>) {
     for i in 0..list.len() {
         list[i] = f(list[i]);
     }
@@ -357,8 +357,8 @@ pub fn test_infer_poly_function() {
     let times2 = |i: int64| -> int64 {
         return i * 2;
     };
-    let v = LN([1, 2, 3]);
-    map_inplace(times2, &v);
+    let mut v = LN([1, 2, 3]);
+    map_inplace(times2, &mut v);
     assert(v[0] == 2);
     assert(v[1] == 4);
     assert(v[2] == 6);
@@ -366,12 +366,12 @@ pub fn test_infer_poly_function() {
 
 #[test]
 pub fn test_misc() {
-    let list = List::<int64>::new();
+    let mut list = List::<int64>::new();
     for i in 0..100 {
         list.push(i).unwrap();
     }
     assert(list.len() == 100);
-    let copy = List::<int64>::new();
+    let mut copy = List::<int64>::new();
     for i in 0..list.len() {
         copy.push(list[i]);
     }
@@ -610,7 +610,7 @@ pub fn test_concat() {
 //        "def",
 //        "ghi",
 //    ];
-//    let list = map2(list, |val: str| val ++ val);
+//    let list = map2(list, |val: *str| val ++ val);
 //    let result = "";
 //    for i in 0..list.len() {
 //        result ++= list[i];
@@ -622,8 +622,8 @@ pub fn test_concat() {
 //        ["d", "e", "f"],
 //        ["g", "h", "i"],
 //    ];
-//    let list = map2(list, |row: List<str>| -> [str] {
-//        return map2(row, |val: str| -> str {
+//    let list = map2(list, |row: List<*str>| -> [*str] {
+//        return map2(row, |val: *str| -> *str {
 //            return val ++ val ++ val;
 //        });
 //    });
@@ -642,7 +642,7 @@ pub fn test_concat() {
 //
 //enum ComplexEnum<T> {
 //    JustT(T),
-//    WithStr(T, str),
+//    WithStr(T, *str),
 //}
 //
 //#[test]
@@ -655,7 +655,7 @@ pub fn test_concat() {
 //            });
 //        } else {
 //            list.push(ComplexStruct{
-//                value: ComplexEnum::<int64>::WithStr(i, "str-" ++ i.to_str()),
+//                value: ComplexEnum::<int64>::WithStr(i, "*str-" ++ i.to_str()),
 //            });
 //        }
 //    }
@@ -796,7 +796,7 @@ pub fn test_concat() {
 //    let list = List::new();
 //
 //    for element in list {
-//        // never runs, but element type should be inferred as "str"
+//        // never runs, but element type should be inferred as "*str"
 //        assert(element == "string element");
 //    }
 //}

@@ -1,6 +1,6 @@
 // import.paw
 
-fn call_test(k: str) {
+fn call_test(k: *str) {
     let f = mod_a::get_test(k);
     f();
 }

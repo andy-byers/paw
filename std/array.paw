@@ -6,99 +6,118 @@ use slice;
 
 
 #[extern]
-pub fn repeat<const N: usize, T: Copy>(value: T) -> [N]T;
+pub fn repeat<const N: usize, T: Copy>(value: T) -> [T; N];
 
 #[extern]
-pub fn uninit<const N: usize, T>() -> [N]T;
+pub fn uninit<const N: usize, T>() -> [T; N];
 
 #[extern]
-pub fn zeros<const N: usize, T>() -> [N]T;
+pub fn zeros<const N: usize, T>() -> [T; N];
 
 
-impl<const N: usize, T> [N]T {
+impl<const N: usize, T> [T; N] {
     pub fn len(*self) -> usize {
         N
     }
 }
 
-impl<const N: usize, T> AsPtr<T> for [N]T {
+impl<const N: usize, T> AsPtr<T> for [T; N] {
     fn as_ptr(*self) -> *T {
         self as *char as *T
     }
 }
 
-impl<const N: usize, T> ToSlice<T> for [N]T {
-    fn to_slice(*self) -> []T {
+impl<const N: usize, T> AsPtrMut<T> for [T; N] {
+    fn as_ptr_mut(*mut self) -> *mut T {
+        self as *mut char as *mut T
+    }
+}
+
+impl<const N: usize, T> AsSlice<T> for [T; N] {
+    fn as_slice(*self) -> *[T] {
         slice::from_raw_parts(self.as_ptr(), N)
     }
 }
 
-impl<const N: usize, T> Index<usize> for [N]T {
+impl<const N: usize, T> AsSliceMut<T> for [T; N] {
+    fn as_slice_mut(*mut self) -> *mut [T] {
+        slice::from_raw_parts_mut(self.as_ptr_mut(), N)
+    }
+}
+
+impl<const N: usize, T> Index<usize> for [T; N] {
     type Output = T;
     fn index(*self, index: usize) -> *T {
-        &self.to_slice()[index]
+        &self.as_slice()[index]
     }
 }
 
-impl<const N: usize, T> IndexRange<Range<usize>> for [N]T {
+impl<const N: usize, T> IndexMut<usize> for [T; N] {
     type Output = T;
-    fn index_range(*self, idx: Range<usize>) -> []T {
-        call_index_range(&self.to_slice(), idx)
+    fn index_mut(*mut self, index: usize) -> *mut T {
+        &mut self.as_slice_mut()[index]
     }
 }
 
-impl<const N: usize, T> IndexRange<RangeInclusive<usize>> for [N]T {
-    type Output = T;
-    fn index_range(*self, idx: RangeInclusive<usize>) -> []T {
-        call_index_range(&self.to_slice(), idx)
+impl<const N: usize, T> Index<Range<usize>> for [T; N] {
+    type Output = [T];
+    fn index(*self, idx: Range<usize>) -> *[T] {
+        call_index(self.as_slice(), idx)
     }
 }
 
-impl<const N: usize, T> IndexRange<RangeFrom<usize>> for [N]T {
-    type Output = T;
-    fn index_range(*self, idx: RangeFrom<usize>) -> []T {
-        call_index_range(&self.to_slice(), idx)
+impl<const N: usize, T> Index<RangeInclusive<usize>> for [T; N] {
+    type Output = [T];
+    fn index(*self, idx: RangeInclusive<usize>) -> *[T] {
+        call_index(self.as_slice(), idx)
     }
 }
 
-impl<const N: usize, T> IndexRange<RangeTo<usize>> for [N]T {
-    type Output = T;
-    fn index_range(*self, idx: RangeTo<usize>) -> []T {
-        call_index_range(&self.to_slice(), idx)
+impl<const N: usize, T> Index<RangeFrom<usize>> for [T; N] {
+    type Output = [T];
+    fn index(*self, idx: RangeFrom<usize>) -> *[T] {
+        call_index(self.as_slice(), idx)
     }
 }
 
-impl<const N: usize, T> IndexRange<RangeToInclusive<usize>> for [N]T {
-    type Output = T;
-    fn index_range(*self, idx: RangeToInclusive<usize>) -> []T {
-        call_index_range(&self.to_slice(), idx)
+impl<const N: usize, T> Index<RangeTo<usize>> for [T; N] {
+    type Output = [T];
+    fn index(*self, idx: RangeTo<usize>) -> *[T] {
+        call_index(self.as_slice(), idx)
     }
 }
 
-impl<const N: usize, T> IndexRange<RangeFull> for [N]T {
-    type Output = T;
-    fn index_range(*self, idx: RangeFull) -> []T {
-        call_index_range(&self.to_slice(), idx)
+impl<const N: usize, T> Index<RangeToInclusive<usize>> for [T; N] {
+    type Output = [T];
+    fn index(*self, idx: RangeToInclusive<usize>) -> *[T] {
+        call_index(self.as_slice(), idx)
     }
 }
 
-fn call_index_range<R: IndexRange<Idx>, Idx>(r: *R, index: Idx) -> []R::Output {
-    r.index_range(index)
+impl<const N: usize, T> Index<RangeFull> for [T; N] {
+    type Output = [T];
+    fn index(*self, idx: RangeFull) -> *[T] {
+        call_index(self.as_slice(), idx)
+    }
+}
+
+fn call_index<R: ?Sized + Index<Idx>, Idx>(r: *R, index: Idx) -> *R::Output {
+    &r[index]
 }
 
 
 pub struct IntoIter<const N: usize, T> {
-    inner: ManuallyDrop<[N]T>,
+    inner: ManuallyDrop<[T; N]>,
     index: usize,
 }
 
 use ptr;
 
 impl<const N: usize, T> Drop for IntoIter<{N}, T> {
-    fn drop(*self) {
-        let inner = self.inner.value.as_ptr();
+    fn drop(*mut self) {
+        let inner = self.inner.value.as_ptr_mut();
         for i in self.index..N {
-            let p = ptr::add(inner, i as isize);
+            let p = ptr::add_mut(inner, i as isize);
             mem::drop_in_place(p);
         }
     }
@@ -107,7 +126,7 @@ impl<const N: usize, T> Drop for IntoIter<{N}, T> {
 impl<const N: usize, T> Iterator for IntoIter<{N}, T> {
     type Item = T;
 
-    fn next(*self) -> Option<Self::Item> {
+    fn next(*mut self) -> Option<Self::Item> {
         if self.index < N {
             let p = &self.inner.value[self.index];
             self.index += 1;
@@ -118,7 +137,7 @@ impl<const N: usize, T> Iterator for IntoIter<{N}, T> {
     }
 }
 
-impl<const N: usize, T> IntoIterator for [N]T {
+impl<const N: usize, T> IntoIterator for [T; N] {
     type Item = T;
     type IntoIter = IntoIter<{N}, T>;
 
@@ -127,13 +146,21 @@ impl<const N: usize, T> IntoIterator for [N]T {
     }
 }
 
-impl<const N: usize, T> IntoIterator for *[N]T {
+impl<const N: usize, T> IntoIterator for *[T; N] {
     type Item = *T;
     type IntoIter = slice::Iter<T>;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.to_slice().into_iter()
+        self.as_slice().into_iter()
     }
 }
 
+impl<const N: usize, T> IntoIterator for *mut [T; N] {
+    type Item = *mut T;
+    type IntoIter = slice::IterMut<T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.as_slice_mut().into_iter()
+    }
+}
 

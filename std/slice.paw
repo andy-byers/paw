@@ -2,26 +2,22 @@
 // This source code is licensed under the MIT License, which can be found in
 // LICENSE.md. See AUTHORS.md for a list of contributor names.
 
+use ptr;
 
 #[extern = "paw_slice_from_raw_parts"]
-pub fn from_raw_parts<T>(ptr: *T, len: usize) -> []T;
+pub fn from_raw_parts<T>(ptr: *T, len: usize) -> *[T];
 
-//#[extern = "paw_slice_from_raw_parts"]
-//pub fn from_raw_parts_mut<T>(ptr: *mut T, len: usize) -> []mut T;
+#[extern = "paw_slice_from_raw_parts"]
+pub fn from_raw_parts_mut<T>(ptr: *mut T, len: usize) -> *mut [T];
 
-impl<T> []T {
+impl<T> [T] {
     #[extern = "paw_slice_len"]
     pub fn len(*self) -> usize;
 
-    pub fn into_raw_parts(self) -> (*T, usize) {
-        (self.as_ptr(), self.len())
-    }
-
-    pub fn is_empty(self) -> bool {
+    pub fn is_empty(*self) -> bool {
         self.len() == 0
     }
 } 
-
 
 pub struct Iter<T> {
     ptr: *T,
@@ -31,7 +27,7 @@ pub struct Iter<T> {
 impl<T> Copy for Iter<T> {}
 
 impl<T> Iter<T> {
-    pub fn new(inner: []T) -> Self {
+    pub fn new(inner: *[T]) -> Self {
         Self{
             ptr: inner.as_ptr(),
             len: inner.len(),
@@ -39,12 +35,10 @@ impl<T> Iter<T> {
     }
 }
 
-use ptr;
-
 impl<T> Iterator for Iter<T> {
     type Item = *T;
 
-    fn next(*self) -> Option<Self::Item> {
+    fn next(*mut self) -> Option<Self::Item> {
         if self.len > 0 {
             let current = self.ptr;
             self.ptr = ptr::add(current, 1); 
@@ -56,7 +50,7 @@ impl<T> Iterator for Iter<T> {
     }
 }
 
-impl<T> IntoIterator for []T {
+impl<T> IntoIterator for *[T] {
     type Item = *T;
     type IntoIter = Iter<T>;
 
@@ -66,51 +60,49 @@ impl<T> IntoIterator for []T {
 }
 
 
-//pub struct IterMut<T> {
-//    ptr: *mut T,
-//    len: usize,
-//}
-//
-//impl<T> Copy for IterMut<T> {}
-//
-//impl<T> IterMut<T> {
-//    pub fn new(inner: []mut T) -> Self {
-//        Self{
-//            ptr: inner.as_ptr(),
-//            len: inner.len(),
-//        }
-//    }
-//}
-//
-//use ptr;
-//
-//impl<T> Iterator for IterMut<T> {
-//    type Item = *mut T;
-//
-//    fn next(*self) -> Option<Self::Item> {
-//        if self.len > 0 {
-//            let current = self.ptr;
-//            self.ptr = ptr::add(current, 1); 
-//            self.len -= 1;
-//            Some(current)
-//        } else {
-//            None
-//        }        
-//    }
-//}
-//
-//impl<T> IntoIterator for []mut T {
-//    type Item = *mut T;
-//    type IntoIter = IterMut<T>;
-//
-//    fn into_iter(self) -> Self::IntoIter {
-//        IterMut::new(self)
-//    }
-//}
+pub struct IterMut<T> {
+    ptr: *mut T,
+    len: usize,
+}
 
-impl<T> IndexRange<Range<usize>> for []T {
-    type Output = T;
-    fn index_range(*self, idx: Range<usize>) -> []T {
+impl<T> Copy for IterMut<T> {}
+
+impl<T> IterMut<T> {
+    pub fn new(inner: *mut [T]) -> Self {
+        Self{
+            ptr: inner.as_ptr_mut(),
+            len: inner.len(),
+        }
+    }
+}
+
+impl<T> Iterator for IterMut<T> {
+    type Item = *mut T;
+
+    fn next(*mut self) -> Option<Self::Item> {
+        if self.len > 0 {
+            let current = self.ptr;
+            self.ptr = ptr::add_mut(current, 1); 
+            self.len -= 1;
+            Some(current)
+        } else {
+            None
+        }        
+    }
+}
+
+impl<T> IntoIterator for *mut [T] {
+    type Item = *mut T;
+    type IntoIter = IterMut<T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        IterMut::new(self)
+    }
+}
+
+impl<T> Index<Range<usize>> for [T] {
+    type Output = [T];
+    fn index(*self, idx: Range<usize>) -> *[T] {
         if idx.start > self.len() || idx.end <= idx.start {
             panic("range index out of bounds");
         }
@@ -121,9 +113,9 @@ impl<T> IndexRange<Range<usize>> for []T {
     }
 }
 
-impl<T> IndexRange<RangeInclusive<usize>> for []T {
-    type Output = T;
-    fn index_range(*self, idx: RangeInclusive<usize>) -> []T {
+impl<T> Index<RangeInclusive<usize>> for [T] {
+    type Output = [T];
+    fn index(*self, idx: RangeInclusive<usize>) -> *[T] {
         if idx.start > self.len() || idx.end < idx.start {
             panic("range index out of bounds");
         }
@@ -136,9 +128,9 @@ impl<T> IndexRange<RangeInclusive<usize>> for []T {
     }
 }
 
-impl<T> IndexRange<RangeFrom<usize>> for []T {
-    type Output = T;
-    fn index_range(*self, idx: RangeFrom<usize>) -> []T {
+impl<T> Index<RangeFrom<usize>> for [T] {
+    type Output = [T];
+    fn index(*self, idx: RangeFrom<usize>) -> *[T] {
         if idx.start > self.len() {
             panic("range index out of bounds");
         }
@@ -149,9 +141,9 @@ impl<T> IndexRange<RangeFrom<usize>> for []T {
     }
 }
 
-impl<T> IndexRange<RangeTo<usize>> for []T {
-    type Output = T;
-    fn index_range(*self, idx: RangeTo<usize>) -> []T {
+impl<T> Index<RangeTo<usize>> for [T] {
+    type Output = [T];
+    fn index(*self, idx: RangeTo<usize>) -> *[T] {
         if idx.end > self.len() {
             panic("range index out of bounds");
         }
@@ -161,9 +153,9 @@ impl<T> IndexRange<RangeTo<usize>> for []T {
     }
 }
 
-impl<T> IndexRange<RangeToInclusive<usize>> for []T {
-    type Output = T;
-    fn index_range(*self, idx: RangeToInclusive<usize>) -> []T {
+impl<T> Index<RangeToInclusive<usize>> for [T] {
+    type Output = [T];
+    fn index(*self, idx: RangeToInclusive<usize>) -> *[T] {
         if idx.end >= self.len() {
             panic("range index out of bounds");
         }
@@ -173,22 +165,22 @@ impl<T> IndexRange<RangeToInclusive<usize>> for []T {
     }
 }
 
-impl<T> IndexRange<RangeFull> for []T {
-    type Output = T;
-    fn index_range(*self, idx: RangeFull) -> []T {
-        *self
+impl<T> Index<RangeFull> for [T] {
+    type Output = [T];
+    fn index(*self, idx: RangeFull) -> *[T] {
+        self
     }
 }
 
 // TODO: remove Clone bound. requires a way to prevent a stack variable from being dropped (pivot is read out of slice b/c otherwise it is hard to keep track of the pivot element once elements have been swapped in partition())
-impl<T: Clone + Ord<T>> []T {
-    pub fn sort_unstable(self) {
+impl<T: Clone + Ord<T>> [T] {
+    pub fn sort_unstable(*mut self) {
         if !self.is_empty() {
             self.quicksort(0, self.len() - 1);
         }
     }
 
-    fn quicksort(self, lo: usize, hi: usize) {
+    fn quicksort(*mut self, lo: usize, hi: usize) {
         if lo < hi {
             let (lt, gt) = self.partition(lo, hi);
             self.quicksort(lo, lt - 1);
@@ -196,19 +188,19 @@ impl<T: Clone + Ord<T>> []T {
         }
     }
 
-    fn partition(self, lo: usize, hi: usize) -> (usize, usize) {
+    fn partition(*mut self, lo: usize, hi: usize) -> (usize, usize) {
         let pivot = self[lo + (hi - lo) / 2].clone();
-        let (lt, eq, gt) = (lo, lo, hi);
+        let (mut lt, mut eq, mut gt) = (lo, lo, hi);
 
         while eq <= gt {
             match self[eq].cmp(&pivot) {
                 Ordering::Less => {
-                    ptr::swap(&self[eq], &self[lt]);
+                    ptr::swap(&mut self[eq], &mut self[lt]);
                     lt += 1;
                     eq += 1;
                 },
                 Ordering::Greater => {
-                    ptr::swap(&self[eq], &self[gt]);
+                    ptr::swap(&mut self[eq], &mut self[gt]);
                     gt -= 1;
                 },
                 Ordering::Equal => {

@@ -174,7 +174,7 @@ static IrType *lower_type_alias(struct LowerType *L, struct HirSegment segment, 
 
 static IrType *lower_ptr_type(struct LowerType *L, struct HirRefType *t)
 {
-    return ir_new_ptr(L->C, lower_type(L, t->type));
+    return ir_new_ptr(L->C, lower_type(L, t->type), (enum IrMutability)t->mut);
 }
 
 static IrType *instantiate_segment(struct LowerType *L, struct HirSegment segment, IrType *type)

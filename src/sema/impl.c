@@ -5,12 +5,13 @@
 // TODO: should support specifying the trait, basically a projection where the assoc item is a function
 //       necessary to distinguish between methods with the same name from different traits
 
+#include "coerce.h"
 #include "impl.h"
-#include "ir/instantiate.h"
 #include "solve.h"
 #include "trait.h"
 #include "unify.h"
 
+#include "ir/instantiate.h"
 #include "ir/type.h"
 
 #define LOOKUP_ERROR(C_, Kind_, ...) THROW_ERROR(C_, \
@@ -33,6 +34,7 @@ struct LookupState {
     struct QueryState q;
     struct IrObligationCause cause;
     struct Candidates *candidates;
+    struct IrAdjustments *adjustments;
 };
 
 static paw_Bool self_is_concrete(struct LookupState *L)
@@ -65,6 +67,7 @@ enum CandidateKind {
 struct Candidate {
     enum CandidateKind kind;
     DeclId target;
+    struct IrAdjustments ads;
     union {
         IrTrait *trait;
         DeclId impl;
@@ -97,8 +100,80 @@ static IrGenericArgs *clone_args(struct Compiler *C, IrGenericArgs const *args)
     return rewrite;
 }
 
-static paw_Bool call_args_match(struct Compiler *C, IrType *method, IrType *self, IrGenericArgs *generic_args, IrTypeList *call_args)
+static paw_Bool match_types(struct Compiler *C, IrType *arg, IrType *param)
 {
+    struct UnifierState const state = unifier_state(C->U);
+    if (unify_types(C->U, param, arg) == 0)
+        return PAW_TRUE;
+    undo_unifications(C->U, state);
+    return PAW_FALSE;
+}
+
+static paw_Bool match_arg(struct Compiler *C, IrType *arg, IrType *param)
+{
+    struct UnifierState const state = unifier_state(C->U);
+    arg = coerce_type_to(C, arg, param);
+    if (arg == NULL)
+        return PAW_FALSE;
+    return match_types(C, arg, param);
+}
+
+// recv.method()
+//
+//  recv   | Self   | self      | selected
+// --------|--------|-----------|----------
+//  T      | T      | Self      | yes
+//  T      | T      | *Self     | yes
+//  T      | T      | *mut Self | yes
+//  T      | *T     | Self      | no
+//  T      | *T     | *Self     | no
+//  T      | *T     | *mut Self | no
+//  T      | *mut T | Self      | yes
+//  T      | *mut T | *Self     | yes
+//  T      | *mut T | *mut Self | yes
+//  *T     | T      | Self      | no
+//  *T     | T      | *Self     | no
+//  *T     | T      | *mut Self | no
+//  *T     | *T     | Self      | no
+//  *T     | *T     | *Self     | no
+//  *T     | *T     | *mut Self | no
+//  *T     | *mut T | Self      | no
+//  *T     | *mut T | *Self     | no
+//  *T     | *mut T | *mut Self | no
+//  *mut T | T      | Self      | no
+//  *mut T | T      | *Self     | no
+//  *mut T | T      | *mut Self | no
+//  *mut T | *T     | Self      | no
+//  *mut T | *T     | *Self     | no
+//  *mut T | *T     | *mut Self | no
+//  *mut T | *mut T | Self      | no
+//  *mut T | *mut T | *Self     | no
+//  *mut T | *mut T | *mut Self | no
+//
+static paw_Bool match_self(struct Compiler *C, IrType *arg, IrType *param, struct IrAdjustments *ads)
+{
+    struct UnifierState const state = unifier_state(C->U);
+    if (match_types(C, arg, param))
+        return PAW_TRUE;
+
+    if (ads != NULL && !ads->has_ref) {
+        // attempt to match the receiver parameter by referencing 'Self'
+        enum IrMutability const M[] = {IR_IMMUTABLE, IR_MUTABLE};
+        for (size_t i = 0; i < PAW_COUNTOF(M); ++i) {
+            if (match_types(C, ir_new_ptr(C, arg, M[i]), param)) {
+                ads->has_ref = PAW_TRUE;
+                ads->ref_mut = M[i];
+                return PAW_TRUE;
+            }
+        }
+    }
+
+    return PAW_FALSE;
+}
+
+static paw_Bool call_args_match(struct LookupState *L, IrType *method, IrType *self, IrGenericArgs *generic_args, IrTypeList *call_args, struct IrAdjustments *ads)
+{
+    struct Compiler *C = L->C;
     DeclId const did = IR_TYPE_DID(method);
     {
         IrGenericArgs *rewrite = clone_args(C, generic_args);
@@ -114,7 +189,6 @@ static paw_Bool call_args_match(struct Compiler *C, IrType *method, IrType *self
     }
 
     method = ir_solver_instantiate_type_with(C->S, did, generic_args);
-    // TODO: always pass call args
     if (call_args == NULL) {
         IrType *context = ir_get_context(C, method);
         return unify_types(C->U, context, self) == 0;
@@ -124,11 +198,27 @@ static paw_Bool call_args_match(struct Compiler *C, IrType *method, IrType *self
     if (fn->params->count != call_args->count)
         return PAW_FALSE;
 
-    IrType *const *param, *const *arg;
-    LIST_ZIP(fn->params, param, call_args, arg) {
-        if (unify_types(C->U, *param, *arg) != 0)
-            return PAW_FALSE;
+    if (fn->params->count > 0) {
+        struct IrFnDef const *def = ir_get_fn_def(C, IR_TYPE_DID(method));
+        struct IrParam const first = IrParams_first(def->params);
+        paw_Bool const has_self = pawS_eq(first.name, SCAN_STR(C, "self"));
+
+        int index;
+        IrType *const *paramp;
+        LIST_ENUMERATE (fn->params, index, paramp) {
+            IrType *arg = IrTypeList_get(call_args, index);
+            // skip checking the receiver here since the `Self` type passed
+            // by the user is already known to match that of the impl block
+            // containing `method`
+            if (index == 0 && has_self) {
+                if (!match_self(C, arg, *paramp, ads))
+                    return PAW_FALSE;
+            } else if (!match_arg(C, arg, *paramp)) {
+                return PAW_FALSE;
+            }
+        }
     }
+
     return PAW_TRUE;
 }
 
@@ -156,12 +246,15 @@ static paw_Bool find_method_in_list(struct LookupState *L, IrTypeList *methods, 
 {
     IrType *const *p;
     LIST_FOREACH (methods, p) {
-        if (pawS_eq(L->name, name_of_method(L->C, *p))
-                && call_args_match(L->C, *p, L->self, generic_args, L->call_args)
-                && solve_query_obligations(L->q)) {
-            out->kind = kind;
-            out->target = IR_TYPE_DID(*p);
-            return PAW_TRUE;
+        if (pawS_eq(L->name, name_of_method(L->C, *p))) {
+            struct IrAdjustments ads = {0};
+            if (call_args_match(L, *p, L->self, generic_args, L->call_args, &ads)
+                    && solve_query_obligations(L->q)) {
+                out->kind = kind;
+                out->target = IR_TYPE_DID(*p);
+                out->ads = ads;
+                return PAW_TRUE;
+            }
         }
     }
     return PAW_FALSE;
@@ -204,7 +297,7 @@ static paw_Bool impls_are_compatible(struct Compiler *C, struct QueryState q, Ir
 static void select_inherent_candidates(struct LookupState *L)
 {
     // search inherent implementations
-    IrDefs const *inherent_impls = ir_inherent_impls_for(L->C, L->raw_self);
+    IrDefs const *inherent_impls = ir_inherent_impls_for(L->C, L->self);
     SELECT_CANDIDATES_FROM(CK_INHERENT_IMPL, inherent_impls, L->candidates, L->cause);
 }
 
@@ -258,12 +351,12 @@ static void select_trait_candidates(struct LookupState *L)
         }
     } else {
         // search trait implementations
-        IrDefs const *trait_impls = ir_trait_impls_for(C, raw_self);
+        IrDefs const *trait_impls = ir_trait_impls_for(C, L->self);
         SELECT_CANDIDATES_FROM(CK_TRAIT_IMPL, trait_impls, L->candidates, L->cause);
-
-        // search blanket implementations
-        SELECT_CANDIDATES_FROM(CK_TRAIT_IMPL, C->impls.blanket, L->candidates, L->cause);
     }
+
+    // search blanket implementations
+    SELECT_CANDIDATES_FROM(CK_TRAIT_IMPL, C->impls.blanket, L->candidates, L->cause);
 }
 
 #undef SELECT_CANDIDATES_FROM
@@ -290,27 +383,61 @@ static struct Instantiation *finalize_selection(struct LookupState *L, struct Ir
     if (candidates->count == 0)
         return NULL;
 
-     if (candidates->count > 1)
-         LOOKUP_ERROR(C, MultipleApplicableItems,
-                 .modname = SCAN_STR(C, ""),
-                 .span = TODO);
+    struct Candidate result = Candidates_first(candidates);
+    if (candidates->count > 1) {
+       int index, count;
+       struct Candidate const *c;
+       int min_adjustments = INT_MAX;
+//         LIST_ENUMERATE (candidates, index, c) {
+//             if (c->ads->count == min_adjustments) {
+//                 paw_assert(index > 0);
+//                 ++count;
+//             } else if (c->ads->count < min_adjustments) {
+//                 min_adjustments = c->ads->count;
+//                 result = *c;
+//                 count = 1;
+//             }
+//         }
+//         paw_assert(count > 0);
+//         if (count > 1)
+//             LOOKUP_ERROR(C, MultipleApplicableItems,
+//                     .modname = SCAN_STR(C, ""),
+//                     .span = TODO);
+     }
 
-     struct Candidate const result = Candidates_first(candidates);
      DeclId const target = get_target_decl_id(C, result.target);
      IrType *method = ir_solver_instantiate_type(C->S, target, cause.span);
 
-     if (call_args != NULL) {
+     struct IrFnDef const *fn_def = ir_get_fn_def(C, IR_TYPE_DID(method));
+     if (call_args != NULL && fn_def->params->count > 0) {
+         struct IrParam const first = IrParams_first(fn_def->params);
+         paw_Bool const has_self = pawS_eq(first.name, SCAN_STR(C, "self"));
          struct IrFnPtr const *fn = IrGetFnPtr(IR_SIGNATURE_FN(C, method));
          paw_assert(fn->params->count == call_args->count);
 
-         IrType *const *param, *const *arg;
-         LIST_ZIP(fn->params, param, call_args, arg)
-             unify_types_unchecked(C->U, *param, *arg);
+         IrTypeList *adjusted = call_args;
+         if (L->adjustments != NULL) {
+             adjusted = IrTypeList_new(ALLOCATOR_OF(C));
+             IrTypeList_reserve(adjusted, IrTypeList_len(call_args));
+             struct IrAdjustments const self_ads = result.ads;
+             for (int i = 0; i < fn->params->count; ++i) {
+                 IrType *param = IrTypeList_get(fn->params, i);
+                 IrType *arg = IrTypeList_get(call_args, i);
+                 if (has_self && i == 0 && self_ads.has_ref)
+                     arg = ir_new_ptr(L->C, arg, self_ads.ref_mut);
+                 arg = coerce_type_to(C, arg, param);
+                 IrTypeList_push(adjusted, arg);
+             }
+             L->adjustments->has_ref = self_ads.has_ref;
+             L->adjustments->ref_mut = self_ads.ref_mut;
+         }
+         for (int i = 0; i < fn->params->count; ++i) {
+             IrType *param = IrTypeList_get(fn->params, i);
+             IrType *arg = IrTypeList_get(adjusted, i);
+             unify_types_unchecked(C->U, param, arg);
+         }
      }
 
-     IrType *context = normalize_projections(C->U,
-             ir_remove_indirection(C, ir_get_context(C, method)));
-     unify_types_unchecked(C->U, context, L->raw_self);
      if (result.kind == CK_TRAIT_IMPL) {
          struct IrImplInstance const inst = ir_solver_instantiate_impl(C->S, result.impl, cause.span);
          IrTrait *trait_context = ir_get_trait_context(C, method);
@@ -320,7 +447,6 @@ static struct Instantiation *finalize_selection(struct LookupState *L, struct Ir
          IrTrait *trait_context = ir_get_trait_context(C, method);
          ir_unify_traits_unchecked(C, trait_context, result.trait);
          ir_solver_add_obligations_from(C->S, trait_context->did, trait_context->args, L->cause);
-     } else {
      }
 
      method = normalize_type(C->U, method);
@@ -336,7 +462,7 @@ static struct Instantiation *finalize_selection(struct LookupState *L, struct Ir
      return out;
 }
 
-struct Instantiation *pawP_find_method(struct Compiler *C, IrType *self, IrTrait *trait, Str const *name, IrTypeList *call_args, struct IrObligationCause cause)
+struct Instantiation *pawP_find_method(struct Compiler *C, IrType *self, IrTrait *trait, Str const *name, IrTypeList *call_args, struct IrAdjustments *adjustments_out, struct IrObligationCause cause)
 {
     self = normalize_projections(C->U, self);
     IrType *raw_self = ir_remove_indirection(C, self);
@@ -351,6 +477,7 @@ struct Instantiation *pawP_find_method(struct Compiler *C, IrType *self, IrTrait
         .call_args = call_args,
         .cause = cause,
         .candidates = Candidates_new(ALLOCATOR_OF(C)),
+        .adjustments = adjustments_out,
     };
     Candidates *candidates = Candidates_new(ALLOCATOR_OF(C));
     // Inherent impl blocks can only be defined on concrete types. Inherent methods

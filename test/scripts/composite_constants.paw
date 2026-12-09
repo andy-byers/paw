@@ -17,11 +17,11 @@ struct Composite {
 
 #[test]
 pub fn arrays() {
-    const ARRAY: [3]int64 = [1, 10, 100];
+    const ARRAY: [int64; 3] = [1, 10, 100];
 
     assert(ARRAY[0] == 1);
 
-    const ARRAY2: [2][3]int64 = [
+    const ARRAY2: [[int64; 3]; 2] = [
         ARRAY,
         [2, 20, 200],
     ];

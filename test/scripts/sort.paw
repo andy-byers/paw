@@ -3,9 +3,9 @@
 use array;
 use iter;
 
-fn check_sort_unstable<A: ToSlice<int64>>(unsorted: A, sorted: A) {
-    let unsorted = unsorted.to_slice();
-    let sorted = sorted.to_slice();
+fn check_sort_unstable<A: AsSliceMut<int64>, B: AsSlice<int64>>(mut unsorted: A, sorted: B) {
+    let mut unsorted = unsorted.as_slice_mut();
+    let sorted = sorted.as_slice();
     unsorted.sort_unstable();
     for (a, b) in iter::zip(unsorted, sorted) {
         match a.cmp(b) {

@@ -12,7 +12,7 @@ pub fn run_close_test(f: fn(int64) -> int64, lower: int64, upper: int64) {
 }
 
 pub fn check_close_by_return(n: int64) -> int64 {
-    let closure = None;
+    let mut closure = None;
     for i in 0..10 {
         if i == n {
             closure = Some(|| i);
@@ -31,7 +31,7 @@ pub fn test_close_by_return() {
 }
 
 pub fn check_close_by_scope_exit(n: int64) -> int64 {
-    let closure = None;
+    let mut closure = None;
     for i in 0..10 {
         if i == n {
             closure = Some(|| i);
@@ -49,7 +49,7 @@ pub fn test_close_by_scope_exit() {
 }
 
 pub fn check_close_by_break(n: int64) -> int64 {
-    let closure = None;
+    let mut closure = None;
     for i in 0..10 {
         // NOTE: ">=" instead of ">", to test that "break" exits the loop
         if i >= n {
@@ -69,7 +69,7 @@ pub fn test_close_by_break() {
 }
 
 pub fn check_close_by_continue(n: int64) -> int64 {
-    let closure = None;
+    let mut closure = None;
     for i in 0..10 {
         if i == n {
             closure = Some(|| i);

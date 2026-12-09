@@ -11,11 +11,11 @@ use string_builder;
 
 struct Droppable {
     tag: int64,
-    tracker: *List<int64>,
+    tracker: *mut List<int64>,
 }
 
 impl Drop for Droppable {
-    fn drop(*self) {
+    fn drop(*mut self) {
         assert(self.tag != -1);
         self.tracker.push(self.tag).unwrap();
         self.tag = -1;
@@ -32,35 +32,35 @@ impl Test {
         Self{tracker: List::new(), num_droppables: 0}
     }
 
-    pub fn create_droppable(*self) -> Droppable {
+    pub fn create_droppable(*mut self) -> Droppable {
         self.num_droppables += 1;
         Droppable{
             tag: self.num_droppables as int64, 
-            tracker: &self.tracker,
+            tracker: &mut self.tracker,
         }
     }
 
     fn render_tracker<I: IntoIterator<Item = *int64>>(iter: I) -> String {
-        let b = string_builder::Builder::new();
+        let mut b = string_builder::Builder::new();
         b.append_char('[').unwrap();
         for (i, x) in iter::zip(0.., iter) {
-            if i > 0 { b.append(", ").unwrap(); }
-            b.append(&f"\{*x}".unwrap()).unwrap();
+            if i > 0 { b.append_slice(", ".as_slice()).unwrap(); }
+            b.append(f"\{*x}".unwrap()).unwrap();
         }
         b.append_char(']').unwrap();
         b.string()
     }
 
-    pub fn assert_order<const N: usize>(*self, order: [N]int64) {
-        let ok = self.tracker.len() == N;
+    pub fn assert_order<const N: usize>(*self, order: [int64; N]) {
+        let mut ok = self.tracker.len() == N;
         if ok {
             for (x, y) in iter::zip(&self.tracker, &order) {
                 if *x != *y { ok = false; }
             }
         }
         if !ok {
-            io::println(f"have: \{Self::render_tracker(&self.tracker)}".unwrap());
-            io::println(f"want: \{Self::render_tracker(&order)}".unwrap());
+            io::println(&f"have: \{Self::render_tracker(&self.tracker)}".unwrap());
+            io::println(&f"want: \{Self::render_tracker(&order)}".unwrap());
             panic("incorrect drop order\n");
         }
     }
@@ -74,7 +74,7 @@ struct Struct {
 
 #[test]
 pub fn struct_fields_are_dropped() {
-    let test = Test::new();
+    let mut test = Test::new();
     {
         let x = Struct{
             a: test.create_droppable(),
@@ -92,7 +92,7 @@ enum Enum {
 
 #[test]
 pub fn enum_variants_are_dropped() {
-    let test = Test::new();
+    let mut test = Test::new();
     {
         let a = Enum::First(test.create_droppable());
         let b = Enum::Second(test.create_droppable(), test.create_droppable());
@@ -102,7 +102,7 @@ pub fn enum_variants_are_dropped() {
 
 #[test]
 pub fn tuple_fields_are_dropped() {
-    let test = Test::new();
+    let mut test = Test::new();
     {
         let x = (
             test.create_droppable(),
@@ -120,7 +120,7 @@ pub fn tuple_fields_are_dropped() {
 
 #[test]
 pub fn array_elements_are_dropped() {
-    let test = Test::new();
+    let mut test = Test::new();
     {
         let a = [
             test.create_droppable(), 
@@ -133,9 +133,9 @@ pub fn array_elements_are_dropped() {
 
 #[test]
 pub fn list_elements_are_dropped() {
-    let test = Test::new();
+    let mut test = Test::new();
     {
-        let x = List::new();
+        let mut x = List::new();
         x.push(test.create_droppable()).unwrap(); 
         x.push(test.create_droppable()).unwrap(); 
         x.push(test.create_droppable()).unwrap(); 
@@ -145,7 +145,7 @@ pub fn list_elements_are_dropped() {
 
 #[test]
 pub fn iterator_behavior() {
-    let test = Test::new();
+    let mut test = Test::new();
     {
         let a = [
             test.create_droppable(), 
@@ -154,7 +154,7 @@ pub fn iterator_behavior() {
             test.create_droppable(),
             test.create_droppable(),
         ];
-        let iter = a.into_iter();
+        let mut iter = a.into_iter();
         let v1 = iter.next().unwrap();
         let v2 = iter.next().unwrap();
         let v3 = iter.next().unwrap();
@@ -165,7 +165,7 @@ pub fn iterator_behavior() {
 
 #[test]
 pub fn array_elements_are_consumed_by_iterator() {
-    let test = Test::new();
+    let mut test = Test::new();
     {
         let a = [
             test.create_droppable(), 
@@ -179,9 +179,9 @@ pub fn array_elements_are_consumed_by_iterator() {
 
 #[test]
 pub fn list_elements_are_consumed_by_iterator() {
-    let test = Test::new();
+    let mut test = Test::new();
     {
-        let x = List::new();
+        let mut x = List::new();
         x.push(test.create_droppable()).unwrap(); 
         x.push(test.create_droppable()).unwrap(); 
         x.push(test.create_droppable()).unwrap(); 
@@ -192,7 +192,7 @@ pub fn list_elements_are_consumed_by_iterator() {
 
 #[test]
 pub fn drop_is_called_on_nested_fields() {
-    let test = Test::new();
+    let mut test = Test::new();
     {
         let a = (
             [
@@ -211,8 +211,8 @@ pub fn drop_is_called_on_nested_fields() {
 
 #[test]
 pub fn unpack_enum_variants() {
-    let defer = None;
-    let test = Test::new();
+    let mut defer = None;
+    let mut test = Test::new();
     {
         // NOTE: `target` must not be dropped since it was destructured by-value
         let target = Enum::Second(test.create_droppable(), test.create_droppable());
@@ -227,7 +227,7 @@ pub fn unpack_enum_variants() {
 
 #[test]
 pub fn temporaries_are_dropped() {
-    let test = Test::new();
+    let mut test = Test::new();
     {
         test.create_droppable();
     }

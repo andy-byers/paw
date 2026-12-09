@@ -6,9 +6,9 @@ fn matgen(n: usize) -> List<List<float64>> {
     let tmp = 1.0 /
               n as float64 /
               n as float64;
-    let a = List::new();
+    let mut a = List::new();
     for i in 0..n {
-        let b = List::new();
+        let mut b = List::new();
         for j in 0..n {
             let x = tmp
                   * (i - j) as float64
@@ -21,71 +21,63 @@ fn matgen(n: usize) -> List<List<float64>> {
 }
 
 fn matmul(n: usize, a: List<List<float64>>, b: List<List<float64>>) -> List<List<float64>> {
-    let c = List::new();
-    let i = 0;
-    while i < n {
-        let ci = List::new();
-        let j = 0;
-        while j < n {
+    let mut c = List::new();
+    for i in 0..n {
+        let mut ci = List::new();
+        for j in 0..n {
             ci.push(0.0);
-            j = j + 1;
         }
-        let k = 0;
-        while k < n {
+        for k in 0..n {
             let aik = a[i][k];
             let bk = &b[k];
-            let j = 0;
-            while j < n {
+            for j in 0..n {
                 ci[j] = ci[j] + aik * bk[j];
-                j = j + 1;
             }
-            k = k + 1;
         }
         c.push(ci);
-        i = i + 1;
     }
-    return c;
+    c
 }
 
 
 #[test]
 pub fn test() {
-    let a = List::new();
+    let mut a = List::new();
     {
-        let row = List::new();
+        let mut row = List::new();
         row.push(0.0);
         row.push(2.0);
         row.push(3.0);
         a.push(row);
 
-        let row = List::new();
+        let mut row = List::new();
         row.push(1.0);
         row.push(2.0);
         row.push(3.0);
         a.push(row);
 
-        let row = List::new();
+        let mut row = List::new();
         row.push(1.0);
         row.push(2.0);
         row.push(3.0);
         a.push(row);
     }
 
-    let b = List::new();
+    let mut b = List::new();
     {
-        let row = List::new();
+        let mut row = List::new();
         row.push(1.0);
         row.push(1.0);
         row.push(1.0);
         b.push(row);
 
-        let row = List::new();
+        let mut row = List::new();
         row.push(2.0);
         row.push(2.0);
         row.push(2.0);
         b.push(row);
 
-        let row = List::new();
+        let mut row = List::new();
         row.push(3.0);
         row.push(3.0);
         row.push(0.0);
@@ -105,15 +97,19 @@ pub fn test() {
 }
 
 use io;
+use os;
 
 pub fn main() {
-    let n = 100;
-//    if #args > 1 {
-//        n = args[1].parse_int().unwrap();
-//    }
+    let mut n = 100;
+    let args = os::args();
+    if args.len() > 1 {
+        use ptr::strlen;
+        let arg = str::from_raw_parts(args[1], strlen(args[1]));
+        n = arg.parse_int().unwrap() as usize;
+    }
     let a = matgen(n);
     let b = matgen(n);
     let c = matmul(n, a, b);
 
-//    print("\{c[n / 2][n / 2]}\n");
+    io::println(&f"central cell = \{c[n / 2][n / 2]}".unwrap());
 }

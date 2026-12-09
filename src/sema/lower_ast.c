@@ -131,6 +131,20 @@ static struct HirIdent lower_ident(struct AstIdent ident)
     return make_ident(ident.name, ident.span);
 }
 
+static void add_and_register_segment(struct LowerAst *L, struct HirSegments *segments,
+        struct SourceSpan span, NodeId id, struct HirIdent ident, struct HirGenericArgs *args, NodeId target, enum ResolvedKind kind)
+{
+    SegmentTable_insert(L->C->segtab, id, (struct ResolvedSegment){
+                .kind = kind,
+                // NOTE: Setting both of these will work even if the segment refers to an item. The
+                //   code path taken when '.kind == RESOLVED_DECL' checks 'res.id' which is a prefix
+                //   of the '.var' struct.
+                .var.id = target,
+                .var.is_param = PAW_FALSE,
+            });
+    hir_add_segment(L->hir, segments, span, id, ident, args, target);
+}
+
 static struct HirType *unit_type(struct LowerAst *L, struct SourceSpan span)
 {
     NodeId const id = next_node_id(L);
@@ -141,7 +155,7 @@ static struct HirType *unit_type(struct LowerAst *L, struct SourceSpan span)
         .span = span,
     };
     struct HirSegments *segments = HirSegments_new(ALLOCATOR_OF(L->hir));
-    hir_add_segment(L->hir, segments, span, id, ident, NULL, target);
+    add_and_register_segment(L, segments, span, id, ident, NULL, target, RESOLVED_DECL);
     struct HirPath const path = hir_path_create(span, segments, HIR_PATH_ITEM);
     return NEW_NODE(L, path_type, span, next_node_id(L), path);
 }
@@ -159,16 +173,16 @@ static struct HirExpr *unit_lit(struct LowerAst *L, struct SourceSpan span)
     return NEW_NODE(L, tuple_lit, span, next_node_id(L), HirExprList_new(ALLOCATOR_OF(L->hir)));
 }
 
-static struct HirPath new_unary_path(struct LowerAst *L, struct HirIdent ident, NodeId id, enum HirPathKind kind, NodeId target)
+static struct HirPath new_unary_path(struct LowerAst *L, struct HirIdent ident, NodeId id, enum HirPathKind kind, NodeId target, enum ResolvedKind res_kind)
 {
     struct HirSegments *segments = HirSegments_new(ALLOCATOR_OF(L->hir));
-    hir_add_segment(L->hir, segments, ident.span, id, ident, NULL, target);
+    add_and_register_segment(L, segments, ident.span, id, ident, NULL, target, res_kind);
     return hir_path_create(ident.span, segments, kind);
 }
 
-static struct HirExpr *new_unary_path_expr(struct LowerAst *L, struct HirIdent ident, NodeId id, enum HirPathKind kind, NodeId target)
+static struct HirExpr *new_unary_path_expr(struct LowerAst *L, struct HirIdent ident, NodeId id, enum HirPathKind kind, NodeId target, enum ResolvedKind res_kind)
 {
-    struct HirPath const path = new_unary_path(L, ident, id, kind, target);
+    struct HirPath const path = new_unary_path(L, ident, id, kind, target, res_kind);
     return NEW_NODE(L, path_expr, ident.span, next_node_id(L), path);
 }
 
@@ -206,7 +220,7 @@ static struct HirDecl *LowerParamDecl(struct LowerAst *L, struct AstParamDecl *d
 {
     struct HirType *tag = lower_type(L, d->tag);
     struct HirIdent const ident = lower_ident(d->ident);
-    return NEW_NODE(L, param_decl, d->span, d->id, d->did, ident, tag);
+    return NEW_NODE(L, param_decl, d->span, d->id, d->did, ident, tag, (enum HirMutability)d->mut);
 }
 
 static struct HirDecl *LowerVariantDecl(struct LowerAst *L, struct AstVariantDecl *d)
@@ -318,6 +332,12 @@ static struct HirExpr *LowerTryExpr(struct LowerAst *L, struct AstTryExpr *e)
     return NEW_NODE(L, try_expr, e->span, e->id, target);
 }
 
+static struct HirExpr *LowerAddrOfExpr(struct LowerAst *L, struct AstAddrOfExpr *e)
+{
+    struct HirExpr *target = lower_expr(L, e->target);
+    return NEW_NODE(L, addrof_expr, e->span, e->id, target, (enum HirMutability)e->mut);
+}
+
 static struct HirExpr *LowerUnOpExpr(struct LowerAst *L, struct AstUnOpExpr *e)
 {
     if (e->op == UNARY_NEG && AstIsLiteralExpr(e->target)) {
@@ -363,7 +383,7 @@ static struct HirPath new_builtin_path_(struct LowerAst *L, struct SourceSpan sp
     return new_unary_path(L, (struct HirIdent){
                 .name = CSTR(L, cstr_kind),
                 .span = span,
-            }, id, HIR_PATH_ITEM, target);
+            }, id, HIR_PATH_ITEM, target, RESOLVED_DECL);
 }
 #define NEW_BUILTIN_PATH(L_, Span_, Suffix_) \
     new_builtin_path_(L_, Span_, BUILTIN_##Suffix_, CSTR_##Suffix_)
@@ -465,7 +485,7 @@ static struct HirDecl *lower_closure_param(struct LowerAst *L, struct AstParamDe
     struct HirType *tag = d->tag != NULL ? lower_type(L, d->tag)
         : NEW_NODE(L, infer_type, d->span, next_node_id(L));
     struct HirIdent const ident = lower_ident(d->ident);
-    return NEW_NODE(L, param_decl, d->span, d->id, d->did, ident, tag);
+    return NEW_NODE(L, param_decl, d->span, d->id, d->did, ident, tag, (enum HirMutability)d->mut);
 }
 
 static struct HirExpr *LowerClosureExpr(struct LowerAst *L, struct AstClosureExpr *e)
@@ -524,14 +544,13 @@ static struct HirDecl *lower_self_decl(struct LowerAst *L, struct AstTraitDecl *
 static struct HirBoundList *lower_bounds(struct LowerAst *L, struct AstBoundList *bounds)
 {
     if (bounds == NULL) return NULL;
-    struct HirBoundList *result = HirBoundList_new(ALLOCATOR_OF(L->hir));
-
-    struct AstGenericBound *pbound;
-    LIST_FOREACH (bounds, pbound) {
-        struct HirGenericBound r;
-        r.path = lower_path(L, pbound->path);
-        HirBoundList_push(result, r);
-    }
+    HirBoundList *result = HirBoundList_new(ALLOCATOR_OF(L->hir));
+    HirBoundList_reserve(result, AstBoundList_len(bounds));
+    LIST_XFOREACH (bounds, struct AstGenericBound const, p)
+        HirBoundList_push(result, (struct HirGenericBound){
+                    .is_maybe = p->is_maybe,
+                    .path = lower_path(L, p->path),
+                });
     return result;
 }
 
@@ -643,9 +662,9 @@ static struct HirExpr *LowerLiteralExpr(struct LowerAst *L, struct AstLiteralExp
     }
 }
 
-static struct HirPat *binding_pat(struct LowerAst *L, struct SourceSpan span, struct HirIdent ident, NodeId id)
+static struct HirPat *binding_pat(struct LowerAst *L, struct SourceSpan span, struct HirIdent ident, NodeId id, enum HirMutability mut)
 {
-    return NEW_NODE(L, binding_pat, span, id, ident);
+    return NEW_NODE(L, value_binding_pat, span, id, ident, mut);
 }
 
 static struct HirExpr *new_none_expr(struct LowerAst *L, struct SourceSpan span)
@@ -657,7 +676,7 @@ static struct HirExpr *new_none_expr(struct LowerAst *L, struct SourceSpan span)
         .name = SCAN_STR(L->C, "None"),
         .span = span,
     };
-    return new_unary_path_expr(L, ident, next_node_id(L), HIR_PATH_ITEM, none_id);
+    return new_unary_path_expr(L, ident, next_node_id(L), HIR_PATH_ITEM, none_id, RESOLVED_DECL);
 }
 
 static struct HirExpr *new_ok_expr(struct LowerAst *L, struct HirExpr *value, struct SourceSpan span)
@@ -671,7 +690,7 @@ static struct HirExpr *new_ok_expr(struct LowerAst *L, struct HirExpr *value, st
     };
     HirExprList *args = HirExprList_new(ALLOCATOR_OF(L->hir));
     HirExprList_push(args, value);
-    struct HirExpr *target = new_unary_path_expr(L, ident, ok_id, HIR_PATH_ITEM, ok_id);
+    struct HirExpr *target = new_unary_path_expr(L, ident, ok_id, HIR_PATH_ITEM, ok_id, RESOLVED_DECL);
     return NEW_NODE(L, call_expr, span, next_node_id(L), target, args);
 }
 
@@ -686,7 +705,7 @@ static struct HirExpr *new_err_expr(struct LowerAst *L, struct HirExpr *error, s
     };
     HirExprList *args = HirExprList_new(ALLOCATOR_OF(L->hir));
     HirExprList_push(args, error);
-    struct HirExpr *target = new_unary_path_expr(L, ident, err_id, HIR_PATH_ITEM, err_id);
+    struct HirExpr *target = new_unary_path_expr(L, ident, err_id, HIR_PATH_ITEM, err_id, RESOLVED_DECL);
     return NEW_NODE(L, call_expr, span, next_node_id(L), target, args);
 }
 
@@ -706,8 +725,8 @@ static struct HirPat *new_some_pat(struct LowerAst *L, struct HirPat *pat, struc
     NodeId const some_id = variant_id(L, option_id, PAW_OPTION_SOME);
 
     struct HirSegments *segments = HirSegments_new(ALLOCATOR_OF(L->hir));
-    hir_add_segment(L->hir, segments, span, first_id, make_ident(CSTR(L->C, CSTR_OPTION), span), NULL, option_id);
-    hir_add_segment(L->hir, segments, span, second_id, make_ident(SCAN_STR(L->C, "Some"), span), NULL, some_id);
+    add_and_register_segment(L, segments, span, first_id, make_ident(CSTR(L->C, CSTR_OPTION), span), NULL, option_id, RESOLVED_DECL);
+    add_and_register_segment(L, segments, span, second_id, make_ident(SCAN_STR(L->C, "Some"), span), NULL, some_id, RESOLVED_ASSOC);
     struct HirPath path = hir_path_create(span, segments, HIR_PATH_ASSOC);
     struct HirPatList *fields = HirPatList_new(ALLOCATOR_OF(L->hir));
     struct HirPat *variant = NEW_NODE(L, variant_pat, span, next_node_id(L), path, fields, 0);
@@ -723,8 +742,8 @@ static struct HirPat *new_none_pat(struct LowerAst *L, struct SourceSpan span)
     NodeId const none_id = variant_id(L, option_id, PAW_OPTION_NONE);
 
     struct HirSegments *segments = HirSegments_new(ALLOCATOR_OF(L->hir));
-    hir_add_segment(L->hir, segments, span, first_id, make_ident(CSTR(L->C, CSTR_OPTION), span), NULL, option_id);
-    hir_add_segment(L->hir, segments, span, second_id, make_ident(SCAN_STR(L->C, "None"), span), NULL, none_id);
+    add_and_register_segment(L, segments, span, first_id, make_ident(CSTR(L->C, CSTR_OPTION), span), NULL, option_id, RESOLVED_DECL);
+    add_and_register_segment(L, segments, span, second_id, make_ident(SCAN_STR(L->C, "None"), span), NULL, none_id, RESOLVED_ASSOC);
     struct HirPath path = hir_path_create(span, segments, HIR_PATH_ASSOC);
     return NEW_NODE(L, variant_pat, span, next_node_id(L), path, HirPatList_new(ALLOCATOR_OF(L->hir)), 0);
 }
@@ -766,24 +785,25 @@ static struct HirExpr *LowerStringExpr(struct LowerAst *L, struct AstStringExpr 
     struct AstFnDecl const *format_init_fn = AstGetFnDecl(ast_get_node(L->ast, L->format_init));
     struct AstFnDecl const *format_str_fn = AstGetFnDecl(ast_get_node(L->ast, L->format_str));
     struct AstFnDecl const *format_expr_fn = AstGetFnDecl(ast_get_node(L->ast, L->format_expr));
-#define GET_FORMAT_FN(L_, Stage_) new_unary_path_expr(L_, lower_ident(format_##Stage_##_fn->ident), next_node_id(L_), HIR_PATH_ITEM, format_##Stage_##_fn->id)
-#define GET_LOCAL_VAR(L_, Letter_) new_unary_path_expr(L, Letter_##_ident, next_node_id(L), HIR_PATH_LOCAL, Letter_##_id)
+#define GET_FORMAT_FN(L_, Stage_) new_unary_path_expr(L_, lower_ident(format_##Stage_##_fn->ident), next_node_id(L_), HIR_PATH_ITEM, format_##Stage_##_fn->id, RESOLVED_DECL)
+#define GET_LOCAL_VAR(L_, Letter_) new_unary_path_expr(L, Letter_##_ident, next_node_id(L), HIR_PATH_LOCAL, Letter_##_id, RESOLVED_LOCAL)
 
     // declare local variables `_f: fmt::Formatter` and `_r: Option<fmt::Error>`
     HirStmtList_push(block_stmts,
-            NEW_NODE(L, let_stmt, span, next_node_id(L), binding_pat(L, span, f_ident, f_id), NULL,
-                NEW_NODE(L, call_expr, span, next_node_id(L), GET_FORMAT_FN(L, init), HirExprList_new(ALLOCATOR_OF(L->hir)))));
+            NEW_NODE(L, let_stmt, span, next_node_id(L), binding_pat(L, span, f_ident, f_id, HIR_MUTABLE),
+                NULL, NEW_NODE(L, call_expr, span, next_node_id(L), GET_FORMAT_FN(L, init),
+                    HirExprList_new(ALLOCATOR_OF(L->hir)))));
     HirStmtList_push(block_stmts,
-            NEW_NODE(L, let_stmt, span, next_node_id(L), binding_pat(L, span, r_ident, r_id), NULL,
-                new_none_expr(L, span)));
+            NEW_NODE(L, let_stmt, span, next_node_id(L), binding_pat(L, span, r_ident, r_id, HIR_MUTABLE),
+                NULL, new_none_expr(L, span)));
 
-    // generate a call to `ops::__format_*(&_f, &_r, PART)` for each part of the format string
+    // generate a call to `ops::__format_*(&mut _f, &mut _r, &PART)` for each part of the format string
     LIST_XFOREACH (e->parts, struct AstStringPart const, part) {
         HirExprList *format_args = HirExprList_new(ALLOCATOR_OF(L->hir));
-        HirExprList_push(format_args, NEW_NODE(L, unop_expr, span,
-                    next_node_id(L), GET_LOCAL_VAR(L, f), UNARY_ADDROF));
-        HirExprList_push(format_args, NEW_NODE(L, unop_expr, span,
-                    next_node_id(L), GET_LOCAL_VAR(L, r), UNARY_ADDROF));
+        HirExprList_push(format_args, NEW_NODE(L, addrof_expr, span,
+                    next_node_id(L), GET_LOCAL_VAR(L, f), HIR_MUTABLE));
+        HirExprList_push(format_args, NEW_NODE(L, addrof_expr, span,
+                    next_node_id(L), GET_LOCAL_VAR(L, r), HIR_MUTABLE));
 
         struct HirExpr *format_target;
         if (part->is_str) {
@@ -793,7 +813,7 @@ static struct HirExpr *LowerStringExpr(struct LowerAst *L, struct AstStringExpr 
         } else {
             struct HirExpr *expr = lower_expr(L, part->expr);
             HirExprList_push(format_args,
-                    NEW_NODE(L, unop_expr, span, next_node_id(L), expr, UNARY_ADDROF));
+                    NEW_NODE(L, addrof_expr, span, next_node_id(L), expr, HIR_IMMUTABLE));
             format_target = GET_FORMAT_FN(L, expr);
         }
 
@@ -823,8 +843,8 @@ static struct HirExpr *LowerStringExpr(struct LowerAst *L, struct AstStringExpr 
             .span = span,
         };
         NodeId const e_id = next_node_id(L);
-        struct HirPat *e_binding = NEW_NODE(L, binding_pat, span, e_id, e_ident);
-        struct HirExpr *e_expr = new_unary_path_expr(L, e_ident, next_node_id(L), HIR_PATH_LOCAL, e_id);
+        struct HirPat *e_binding = NEW_NODE(L, value_binding_pat, span, e_id, e_ident, HIR_IMMUTABLE);
+        struct HirExpr *e_expr = new_unary_path_expr(L, e_ident, next_node_id(L), HIR_PATH_LOCAL, e_id, RESOLVED_LOCAL);
         struct HirPat *e_pat = new_some_pat(L, e_binding, span);
         struct HirExpr *arm = NEW_NODE(L, match_arm, span, next_node_id(L), e_pat, NULL,
                 new_err_expr(L, e_expr, span));
@@ -925,10 +945,13 @@ struct UnpackingInfo {
 
 DEFINE_LIST(UnpackingList, struct UnpackingInfo)
 
-static struct HirPat *new_temp_binding(struct LowerAst *L, struct SourceSpan span, struct HirIdent ident)
+static struct HirPat *new_temp_binding_for(struct LowerAst *L, struct HirBindingPat const *binding)
 {
+    struct HirIdent ident = binding->ident;
     ident.name = pawP_format_string(L->C, "_%s", ident.name->text);
-    return NEW_NODE(L, binding_pat, span, next_node_id(L), ident);
+    return binding->is_ref
+        ? NEW_NODE(L, ref_binding_pat, binding->span, next_node_id(L), ident, HIR_MUTABLE, binding->ref_mut)
+        : NEW_NODE(L, value_binding_pat, binding->span, next_node_id(L), ident, HIR_MUTABLE);
 }
 
 static struct HirPat *collect_binding(struct HirFolder *F, struct HirBindingPat *original)
@@ -937,8 +960,10 @@ static struct HirPat *collect_binding(struct HirFolder *F, struct HirBindingPat 
     struct LowerAst *L = ctx->L;
 
     // "original" pointer already embedded in the matched-on pattern
-    struct HirPat *temp = new_temp_binding(L, original->span, original->ident);
-    struct HirPat *new_original = NEW_NODE(L, binding_pat, original->span, next_node_id(L), original->ident);
+    struct HirPat *temp = new_temp_binding_for(L, original);
+    struct HirPat *new_original = original->is_ref
+        ? NEW_NODE(L, ref_binding_pat, original->span, next_node_id(L), original->ident, original->mut, original->ref_mut)
+        : NEW_NODE(L, value_binding_pat, original->span, next_node_id(L), original->ident, original->mut);
     new_original->hdr.id = original->id; // assign after-the-fact to avoid duplicate checking code
     UnpackingList_push(ctx->info, (struct UnpackingInfo){
                 .match = HirGetBindingPat(new_original),
@@ -957,8 +982,8 @@ static struct HirStmtList *create_unpackers(struct Unpacking *ctx)
     struct HirStmtList *setters = HirStmtList_new(ALLOCATOR_OF(L->hir));
     LIST_FOREACH(ctx->info, pinfo) {
         // NOTE: "lhs" refers to the temporary LetStmt binding and "rhs" to the match binding
-        struct HirExpr *lhs = new_unary_path_expr(L, pinfo->temp->ident, next_node_id(L), HIR_PATH_LOCAL, pinfo->temp->id);
-        struct HirExpr *rhs = new_unary_path_expr(L, pinfo->match->ident, next_node_id(L), HIR_PATH_LOCAL, pinfo->match->id);
+        struct HirExpr *lhs = new_unary_path_expr(L, pinfo->temp->ident, next_node_id(L), HIR_PATH_LOCAL, pinfo->temp->id, RESOLVED_LOCAL);
+        struct HirExpr *rhs = new_unary_path_expr(L, pinfo->match->ident, next_node_id(L), HIR_PATH_LOCAL, pinfo->match->id, RESOLVED_LOCAL);
         struct HirExpr *setter = NEW_NODE(L, assign_expr, ctx->span, next_node_id(L), lhs, rhs);
         HirStmtList_push(setters, NEW_NODE(L, expr_stmt, ctx->span, next_node_id(L), setter));
     }
@@ -995,7 +1020,7 @@ static struct HirStmt *unpack_bindings(struct LowerAst *L, struct HirPat *lhs, s
     LIST_FOREACH(ctx.info, pinfo) {
         struct HirBindingPat const *temp = pinfo->temp;
         struct HirPat *lhs = HIR_CAST_PAT(pinfo->original);
-        struct HirExpr *rhs = new_unary_path_expr(L, temp->ident, next_node_id(L), HIR_PATH_LOCAL, temp->id);
+        struct HirExpr *rhs = new_unary_path_expr(L, temp->ident, next_node_id(L), HIR_PATH_LOCAL, temp->id, RESOLVED_LOCAL);
         HirStmtList_push(L->stmts, NEW_NODE(L, let_stmt, temp->span, next_node_id(L), lhs, NULL, rhs));
     }
 
@@ -1088,7 +1113,7 @@ static struct HirExpr *LowerForExpr(struct LowerAst *L, struct AstForExpr *e)
     };
 
     NodeId const var_id = next_node_id(L);
-    struct HirPat *binding = binding_pat(L, expr_span, var_ident, var_id);
+    struct HirPat *binding = binding_pat(L, expr_span, var_ident, var_id, HIR_MUTABLE);
     {
         // evaluate "iterable.into_iter()" and store the result in a local variable
         struct HirExpr *iterable = lower_expr(L, e->target);
@@ -1123,7 +1148,7 @@ static struct HirExpr *LowerForExpr(struct LowerAst *L, struct AstForExpr *e)
     struct HirExpr *next;
     {
         // call "next" on the iterator created earlier (result of evaluating "e->target")
-        struct HirExpr *iterator = new_unary_path_expr(L, var_ident, next_node_id(L), HIR_PATH_LOCAL, var_id);
+        struct HirExpr *iterator = new_unary_path_expr(L, var_ident, next_node_id(L), HIR_PATH_LOCAL, var_id, RESOLVED_LOCAL);
         struct HirIdent next_ident = {.span = iter_ident.span, .name = SCAN_STR(L->C, "next")};
         struct HirExpr *target = NEW_NODE(L, name_selector, expr_span, next_node_id(L), iterator, next_ident);
         next = NEW_NODE(L, call_expr, expr_span, next_node_id(L), target, HirExprList_new(ALLOCATOR_OF(hir)));
@@ -1183,7 +1208,7 @@ static struct HirDecl *LowerGenericDecl(struct LowerAst *L, struct AstGenericDec
 
 static struct HirType *LowerRefType(struct LowerAst *L, struct AstRefType *t)
 {
-    return NEW_NODE(L, ref_type, t->span, t->id, lower_type(L, t->type), t->is_mut);
+    return NEW_NODE(L, ref_type, t->span, t->id, lower_type(L, t->type), (enum HirMutability)t->mut);
 }
 
 static struct HirType *LowerPathType(struct LowerAst *L, struct AstPathType *t)
@@ -1241,24 +1266,10 @@ static struct HirPat *LowerOrPat(struct LowerAst *L, struct AstOrPat *p)
     return NEW_NODE(L, or_pat, p->span, p->id, pats);
 }
 
-static struct HirPat *LowerRefPat(struct LowerAst *L, struct AstRefPat *p)
-{
-    struct HirPat *referent = lower_pat(L, p->referent);
-    if (!HirIsBindingPat(referent))
-        pawErr_generic_error(ENV(L), L->m->ident.name, p->span,
-                "reference can only be applied to a binding pattern");
-    struct HirBindingPat *binding = HirGetBindingPat(referent);
-    if (binding->is_ref)
-        pawErr_generic_error(ENV(L), L->m->ident.name, p->span,
-                "only one `&` is allowed on a binding");
-    binding->is_ref = PAW_TRUE;
-    return referent;
-}
-
 static struct HirPat *LowerDerefPat(struct LowerAst *L, struct AstDerefPat *p)
 {
     struct HirPat *pointee = lower_pat(L, p->pointee);
-    return NEW_NODE(L, deref_pat, p->span, p->id, pointee);
+    return NEW_NODE(L, deref_pat, p->span, p->id, pointee, (enum HirMutability)p->mut);
 }
 
 static struct HirPat *LowerFieldPat(struct LowerAst *L, struct AstFieldPat *p)
@@ -1305,8 +1316,10 @@ static struct HirPat *LowerIdentPat(struct LowerAst *L, struct AstIdentPat *p)
             //       the first alternative. The NodeID-to-register mapping is updated before
             //       each copied result part is lowered to support patterns with bindings in
             //       different positions, like "(1, v) | (v, 2)", etc.
-            struct HirPat *pat = NEW_NODE(L, binding_pat, p->span, p->id, ident);
-            pat->hdr.id = res->id;
+            struct HirPat *pat = p->is_ref
+                ? NEW_NODE(L, ref_binding_pat, p->span, p->id, ident, (enum HirMutability)p->mut, (enum HirMutability)p->ref_mut)
+                : NEW_NODE(L, value_binding_pat, p->span, p->id, ident, (enum HirMutability)p->mut);
+            pat->hdr.id = res->var.id;
             return pat;
         }
         case RESOLVED_UPVALUE:
@@ -1314,10 +1327,12 @@ static struct HirPat *LowerIdentPat(struct LowerAst *L, struct AstIdentPat *p)
         default: {
             struct AstDecl *decl = ast_get_node(L->ast, res->id);
             if (AstIsParamDecl(decl))
-                return NEW_NODE(L, binding_pat, p->span, p->id, ident);
+                return p->is_ref
+                    ? NEW_NODE(L, ref_binding_pat, p->span, p->id, ident, (enum HirMutability)p->mut, (enum HirMutability)p->ref_mut)
+                    : NEW_NODE(L, value_binding_pat, p->span, p->id, ident, (enum HirMutability)p->mut);
 
             HirSegments *segments = HirSegments_new(ALLOCATOR_OF(L->hir));
-            hir_add_segment(L->hir, segments, p->span, next_node_id(L), ident, NULL, res->id);
+            add_and_register_segment(L, segments, p->span, next_node_id(L), ident, NULL, res->id, res->kind);
             struct HirPath const path = hir_path_create(ident.span, segments, HIR_PATH_ITEM);
             if (AstIsAdtDecl(decl))
                 return NEW_NODE(L, struct_pat, p->span, p->id, path, HirPatList_new(ALLOCATOR_OF(L->hir)));
@@ -1340,7 +1355,7 @@ static struct HirPat *LowerPathPat(struct LowerAst *L, struct AstPathPat *p)
             LOWERING_ERROR(L, Unsupported, .span = p->span);
         case HIR_PATH_LOCAL: {
             struct HirSegment const segment = LIST_FIRST(path.segments);
-            struct HirPat *pat = NEW_NODE(L, binding_pat, p->span, p->id, segment.ident);
+            struct HirPat *pat = NEW_NODE(L, value_binding_pat, p->span, p->id, segment.ident, HIR_IMMUTABLE);
             pat->hdr.id = segment.target.id;
             return pat;
         }
@@ -1348,7 +1363,7 @@ static struct HirPat *LowerPathPat(struct LowerAst *L, struct AstPathPat *p)
             struct HirSegment const segment = LIST_FIRST(path.segments);
             struct AstDecl *decl = ast_get_node(L->ast, segment.target.id);
             if (AstIsParamDecl(decl)) {
-                return NEW_NODE(L, binding_pat, p->span, p->id, segment.ident);
+                return NEW_NODE(L, value_binding_pat, p->span, p->id, segment.ident, HIR_IMMUTABLE);
             } else if (AstIsAdtDecl(decl)) {
                 return NEW_NODE(L, struct_pat, p->span, p->id, path, HirPatList_new(ALLOCATOR_OF(L->hir)));
             }

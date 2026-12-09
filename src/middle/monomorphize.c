@@ -311,7 +311,7 @@ static struct IrFnPtr const *get_fn_type(struct MonoCollector *M, IrType *type)
 static struct Mir *allocate_drop_template(struct MonoCollector *M, IrType *type, IrType *self)
 {
     IrTypeList *params = IrTypeList_new(ALLOCATOR_OF(M->C));
-    IrTypeList_push(params, ir_new_ptr(M->C, self));
+    IrTypeList_push(params, ir_new_ptr(M->C, self, PAW_TRUE));
     IrType *result = ir_new_unit(M->C);
 
     // TODO: use the location of the definition of the type for which this drop is being generated for?
@@ -323,7 +323,7 @@ static struct Mir *allocate_drop_template(struct MonoCollector *M, IrType *type,
             IR_GENERIC_ARGS(type), params, result, Annotations_new(ALLOCATOR_OF(M->C)), type, self,
             def->parent, FUNC_METHOD, PAW_TRUE, PAW_FALSE);
     struct MirPlace const result_local = add_local(mir, "(result)", ir_new_unit(M->C));
-    struct MirPlace const self_local = add_local(mir, "self", ir_new_ptr(M->C, self));
+    struct MirPlace const self_local = add_local(mir, "self", ir_new_ptr(M->C, self, PAW_TRUE));
 
     struct MirBlockData *data = mir_new_block(mir);
     MirBlockDataList_push(mir->blocks, data);
@@ -366,6 +366,13 @@ static void materialize_field_dropper(struct MonoCollector *M, IrType *type)
     }
 }
 
+static void maybe_remove_drop(struct MonoCollector *M, struct MirDrop const *drop, struct MirInstruction *out)
+{
+    IrType *drop_target = mir_place_type(M->mir, drop->target);
+    if (!ir_needs_drop(M->C, drop_target))
+        out->Noop_.kind = kMirNoop;
+}
+
 static struct MirInstruction *copy_instruction(struct MonoCollector *M, struct MirInstruction *instr)
 {
     struct MirInstruction *r = mir_new_instruction(M->mir);
@@ -386,6 +393,9 @@ static struct MirInstruction *copy_instruction(struct MonoCollector *M, struct M
             break;
         case kMirSwitch:
             copy_switch(M, MirGetSwitch(instr), MirGetSwitch(r));
+            break;
+        case kMirDrop:
+            maybe_remove_drop(M, MirGetDrop(instr), r);
             break;
         default:
             break;

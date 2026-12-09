@@ -1,16 +1,16 @@
 // poly_trait.paw
 
-// `T` can only be determined by unifying a concrete `ToSlice` trait
+// `T` can only be determined by unifying a concrete `AsSlice` trait
 // reference from an impl block or generic bound
-fn as_slice<S: ToSlice<T>, T>(value: S) -> []T {
-    value.to_slice()
+fn as_slice<S: AsSlice<T>, T>(value: S) -> *[T] {
+    value.as_slice()
 }
 
-fn as_slice_2<S: ToSlice<T>, T>(value: S) -> []T {
+fn as_slice_2<S: AsSlice<T>, T>(value: S) -> *[T] {
     as_slice(value)
 }
 
-fn as_slice_str<S: ToSlice<str>>(value: S) -> []str {
+fn as_slice_str<S: AsSlice<*str>>(value: S) -> *[*str] {
     as_slice_2(value)
 }
 
@@ -389,7 +389,7 @@ pub fn infer_using_impl_trait_obligation() {
 //    x.concat(y)
 //}
 //
-//fn accumulate(values: []int64, first: int64) -> int64 {
+//fn accumulate(values: *[int64], first: int64) -> int64 {
 //    let result = first;
 //    for v in values {
 //        result = result.add(v);
@@ -403,7 +403,7 @@ pub fn infer_using_impl_trait_obligation() {
 //    let b = Sequence{value: List::from_array([3, 4]).unwrap()};
 //    let c = a.concat(b);
 //
-//    assert(accumulate(c.value.to_slice(), 0) == 1 + 2 + 3 + 4);
+//    assert(accumulate(c.value.as_slice(), 0) == 1 + 2 + 3 + 4);
 //}
 //
 //pub trait TestDefaultConcrete {
@@ -416,7 +416,7 @@ pub fn infer_using_impl_trait_obligation() {
 //}
 //
 //struct TestDefaultStructInnerA {
-//    pub value: str,    
+//    pub value: *str,    
 //}
 //
 //impl TestDefaultConcrete for TestDefaultStructInnerA {
@@ -426,7 +426,7 @@ pub fn infer_using_impl_trait_obligation() {
 //}
 //
 //struct TestDefaultStructInnerB {
-//    pub value: str,    
+//    pub value: *str,    
 //}
 //
 //impl TestDefaultConcrete for TestDefaultStructInnerB {
@@ -532,8 +532,8 @@ pub fn infer_using_impl_trait_obligation() {
 //    AcceptInt::call_accept_zero(Accept::<int64>);
 //}
 //
-//fn as_slice<S: ToSlice<T>, T>(value: S) -> []T {
-//    value.to_slice()
+//fn as_slice<S: AsSlice<T>, T>(value: S) -> *[T] {
+//    value.as_slice()
 //}
 //
 //#[test]

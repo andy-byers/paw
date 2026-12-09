@@ -6,19 +6,19 @@ struct Unit;
 pub fn test_option() {
     let o: Option<int64> = Some(123);
     let o = Some(1); 
-    let o = None;
+    let mut o = None;
     o = Some(None); 
     o = Some(Some(Unit));
 }
 
 #[test]
 pub fn test_result() {
-    // o: Result<int64, str>
-    let o = Ok(1); 
+    // o: Result<int64, *str>
+    let mut o = Ok(1); 
     o = Err("two");
 
     // o: Result<Result<bool, bool>, Unit>
-    let o = Err(Unit);
+    let mut o = Err(Unit);
     o = Ok(Ok(true)); 
     o = Ok(Err(false));
 }

@@ -67,7 +67,7 @@ pub fn should_never_run() {
     panic("this function should never be called");
 }
 
-pub fn get_test(k: str) -> fn() {
+pub fn get_test(k: *str) -> fn() {
     if k == "external" {
         return test_external;
     } else if k == "recursive" {

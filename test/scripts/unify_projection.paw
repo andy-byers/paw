@@ -1,6 +1,6 @@
 // unify_projection.paw
 
-pub trait Create {
+pub trait Create: Sized {
     type Arg;
     fn create(arg: Self::Arg) -> Self;
 }

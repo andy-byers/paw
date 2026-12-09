@@ -29,16 +29,20 @@ impl<T: Clone> Single<T> {
     pub fn value(*self) -> *T {
         &self.value
     }
+
+    pub fn value_mut(*mut self) -> *mut T {
+        &mut self.value
+    }
 }
 
 impl Single<int64> {
-    pub fn merge(*self, rhs: Self) {
+    pub fn merge(*mut self, rhs: Self) {
         self.value += rhs.value;
     }
 }
 
 impl Single<float64> {
-    pub fn merge(*self, rhs: Self) {
+    pub fn merge(*mut self, rhs: Self) {
         self.value += rhs.value;
     }
 }
@@ -52,19 +56,19 @@ impl Single<(Single<int64>, Single<int64>)> {
 
 #[test]
 pub fn test_methods() {
-    let t = Single::new(1);
+    let mut t = Single::new(1);
     assert(*t.value() == 1);
     t.merge(Single::new(2));
     assert(*t.value() == 3);
 
-    let t = Single::new(1.0);
+    let mut t = Single::new(1.0);
     assert(*t.value() == 1.0);
     t.merge(Single::new(2.0));
     assert(*t.value() == 3.0);
 
-    let t = Single::new((Single::new(123), Single::new(0)));
+    let mut t = Single::new((Single::new(123), Single::new(0)));
     assert(t.sum() == 123);
-    t.value().1 = Single::new(456);
+    t.value_mut().1 = Single::new(456);
     assert(t.sum() == 579);
 }
 
@@ -109,7 +113,7 @@ impl<X: Copy, Y: Copy> Pair<Y, X> {
 }
 
 impl<T: Copy> Pair<T, T> {
-    pub fn swap_fields(*self) {
+    pub fn swap_fields(*mut self) {
         let temp = self.first;
         self.first = self.second;
         self.second = temp;
@@ -124,7 +128,7 @@ pub fn test_methods2() {
     assert(p.first2() == 1);
     assert(p.second2() == "two");
 
-    let p = Pair::new(1, 2);
+    let mut p = Pair::new(1, 2);
     p.swap_fields();
     assert(p.first() == 2);
     assert(p.second() == 1);

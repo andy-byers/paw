@@ -34,14 +34,14 @@ impl<T> Option<T> {
         self.expect_none("failed to unwrap none")
     }
 
-    pub fn expect(self, message: str) -> T {
+    pub fn expect(self, message: *str) -> T {
         match self {
             Some(value) => value,
             None => panic(message),
         }
     }
 
-    pub fn expect_none(self, message: str) -> () {
+    pub fn expect_none(self, message: *str) -> () {
         match self {
             Some(_) => panic(message),
             None => (),

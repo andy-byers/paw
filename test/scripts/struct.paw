@@ -14,7 +14,7 @@ pub fn test_struct_initializer() {
 
 #[test]
 pub fn test_struct_fields() {
-    let i = Integer{value: 123};
+    let mut i = Integer{value: 123};
     assert(i.value == 123);
     i.value = 42;
     assert(i.value == 42);
@@ -32,7 +32,7 @@ pub fn test_struct_syntax() {
 
 struct Inner {
     pub a: int64,
-    pub b: str,
+    pub b: *str,
     pub c: Empty,
 }
 

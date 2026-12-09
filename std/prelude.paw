@@ -27,33 +27,33 @@ pub const USIZE_MAX: usize = 0xFFFFFFFFFFFFFFFF;
 
 
 impl str {
-    pub fn from_slice(chars: []char) -> Self {
+    pub fn from_slice(chars: *[char]) -> *Self {
         Self::from_raw_parts(chars.as_ptr(), chars.len())
     }
 
     #[extern = "paw_str_from_raw_parts"] 
-    pub fn from_raw_parts(ptr: *char, len: usize) -> Self;
+    pub fn from_raw_parts(ptr: *char, len: usize) -> *Self;
 
-    pub fn into_raw_parts(self) -> (*char, usize) {
+    pub fn into_raw_parts(*self) -> (*char, usize) {
         (self.as_ptr(), self.len())
     }
 
     #[extern = "paw_str_len"]
     pub fn len(*self) -> usize;
 
-    pub fn is_empty(self) -> bool {
+    pub fn is_empty(*self) -> bool {
         self.len() == 0
     }
 
-    pub fn parse_int(self) -> Result<int64, ParseIntError> {
+    pub fn parse_int(*self) -> Result<int64, ParseIntError> {
         self.parse_int_radix(10)
     }
 
-    pub fn parse_uint(self) -> Result<uint64, ParseIntError> {
+    pub fn parse_uint(*self) -> Result<uint64, ParseIntError> {
         self.parse_uint_radix(10)
     }
 
-    pub fn parse_int_radix(self, base: int64) -> Result<int64, ParseIntError> {
+    pub fn parse_int_radix(mut *self, base: int64) -> Result<int64, ParseIntError> {
         if self.is_empty() { 
             return Err(ParseIntError::Empty); 
         }
@@ -72,7 +72,7 @@ impl str {
         }
     }
 
-    pub fn parse_uint_radix(self, base: int64) -> Result<uint64, ParseIntError> {
+    pub fn parse_uint_radix(mut *self, base: int64) -> Result<uint64, ParseIntError> {
         if self.is_empty() { 
             return Err(ParseIntError::Empty); 
         }
@@ -83,43 +83,43 @@ impl str {
         parse_uint_radix_nonempty(self, base)
     }
 
-    pub fn parse_float(self) -> Result<float64, ParseFloatError> {
+    pub fn parse_float(*self) -> Result<float64, ParseFloatError> {
         if self.is_empty() {
             return Err(ParseFloatError::Empty);
         }
-        let f = 0.0;
-        if internal_parse_float(self, &f) == -1 {
+        let mut f = 0.0;
+        if internal_parse_float(self, &mut f) == -1 {
             Err(ParseFloatError::InvalidChar)
         } else {
             Ok(f)
         }
     }
 
-    pub fn find(self, target: Self) -> Option<usize> {
+    pub fn find(*self, target: *Self) -> Option<usize> {
         let start = find_substr(self, target)?;
         Some(ptr::difference(self.as_ptr(), start) as usize)
     }
 
-    pub fn starts_with(self, prefix: Self) -> bool {
+    pub fn starts_with(*self, prefix: *Self) -> bool {
         self.len() >= prefix.len()
             && ptr::memcmp(prefix.as_ptr(), self.as_ptr(), prefix.len()) == 0
     }
 
-    pub fn ends_with(self, suffix: Self) -> bool {
+    pub fn ends_with(*self, suffix: *Self) -> bool {
         if self.len() < suffix.len() { return false }
         let p = ptr::add(self.as_ptr(), (self.len() - suffix.len()) as isize);
         ptr::memcmp(suffix.as_ptr(), p, suffix.len()) == 0
     }
 }
 
-use slice::ToSlice;
+use slice::AsSlice;
 
-pub fn panic<T: ToSlice<char>>(message: T) -> ! {
-    panic_handler(message.to_slice());
+pub fn panic<T: ?Sized + AsSlice<char>>(message: *T) -> ! {
+    panic_handler(message.as_slice());
 }
 
 #[extern = "paw_panic_handler"] 
-pub fn panic_handler(message: []char) -> !;
+pub fn panic_handler(message: *[char]) -> !;
 
 pub fn assert(cond: bool) {
     if !cond {
@@ -168,12 +168,12 @@ impl Eq<Self> for ParseFloatError {
 
 use ptr;
 
-fn find_substr(haystack: str, needle: str) -> Option<*char>
+fn find_substr(haystack: *str, needle: *str) -> Option<*char>
 {
-    let start = haystack.as_ptr();
+    let mut start = haystack.as_ptr();
     let end = ptr::add(start, haystack.len() as isize);
 
-    if (needle.len() == 0) {
+    if needle.is_empty() {
         return Some(start);
     }
 
@@ -190,7 +190,7 @@ fn find_substr(haystack: str, needle: str) -> Option<*char>
     None
 }
 
-fn skipchar(s: str) -> str {
+fn skipchar(s: *str) -> *str {
     str::from_raw_parts(
         ptr::add(s.as_ptr(), 1),
         s.len() - 1)
@@ -208,14 +208,14 @@ fn char_to_digit(c: char) -> uint64 {
     }
 }
 
-fn parse_uint_radix_nonempty(text: str, base: int64) -> Result<uint64, ParseIntError>
+fn parse_uint_radix_nonempty(text: *str, base: int64) -> Result<uint64, ParseIntError>
 {
     let b = base as uint64;
     if b < 2 || b > 36 {
         return Err(ParseIntError::InvalidBase);
     }
 
-    let value = 0;
+    let mut value = 0;
     for c in text {
         let v = char_to_digit(*c);
         if v >= b {
@@ -236,18 +236,18 @@ fn strchr(str: *char, chr: int32) -> *char;
 #[extern = "strtod"] 
 fn strtod(str: *char, str_end: **char) -> float64;
 
-fn test(p: str, c: char) -> bool {
+fn test(p: *str, c: char) -> bool {
     !p.is_empty() && p[0] == c
 }
 
-fn advance(p: *str, n: usize) {
+fn advance(p: *mut *str, n: usize) {
     assert(p.len() >= n);
     *p = str::from_raw_parts(
         ptr::add(p.as_ptr(), n as isize),
         p.len() - n);
 }
 
-fn skip_sign(p: *str) -> bool {
+fn skip_sign(p: *mut *str) -> bool {
     if p[0] == '-' || p[0] == '+' {
         advance(p, 1);
         true
@@ -264,53 +264,54 @@ fn isfp(c: char) -> bool {
     c == 'e' || c == 'E' || c == '.'
 }
 
-fn skip_digits(p: *str) -> usize {
-    let count = 0;
-    while isnum(p[0]) {
+fn skip_digits(p: *mut *str) -> usize {
+    let mut count = 0;
+    while !p.is_empty() && isnum(p[0]) {
         advance(p, 1);
         count += 1;
     }
     count
 }
 
-fn internal_parse_float(text: str, out: *float64) -> int32 {
+fn internal_parse_float(text: *str, out: *mut float64) -> int32 {
     use array;
-    let buffer: [1024]char = array::uninit();
+    let mut buffer: [char; 1024] = array::uninit();
     if text.is_empty() {
         return -1;
     }
     if text.len() >= buffer.len() {
         return -1;
     }
-    ptr::copy_nonoverlapping(text.as_ptr(), buffer.as_ptr(), text.len());
+    ptr::copy_nonoverlapping(text.as_ptr(), 
+        buffer.as_ptr_mut(), text.len());
     buffer[text.len()] = '\0';
 
-    let p = str::from_raw_parts(
+    let mut p = str::from_raw_parts(
         buffer.as_ptr(),
         text.len());
 
-    skip_sign(&p);
+    skip_sign(&mut p);
 
     if p.len() > 1 && p[0] == '0' && !isfp(p[1]) {
         return -1;
     }
 
-    skip_digits(&p);
+    skip_digits(&mut p);
 
     if test(p, '.') {
-        advance(&p, 1);
-        skip_digits(&p);
+        advance(&mut p, 1);
+        skip_digits(&mut p);
     }
 
     if test(p, 'e') || test(p, 'E') {
-        advance(&p, 1);
+        advance(&mut p, 1);
         if !p.is_empty() {
-            skip_sign(&p);
+            skip_sign(&mut p);
         }
         if p.is_empty() || !isnum(p[0]) { 
             return -1;
         }
-        skip_digits(&p);
+        skip_digits(&mut p);
     }
 
     if !p.is_empty() { return -1 }

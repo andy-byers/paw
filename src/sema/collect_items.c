@@ -66,6 +66,17 @@ static IrType *collect_type(struct ItemCollector *X, struct HirType *type)
     return pawP_lower_type(X->C, *X->pm, type);
 }
 
+static IrType *collect_sized_type(struct ItemCollector *X, struct HirType *type)
+{
+    IrType *result = collect_type(X, type);
+    if (!ir_is_sized(X->C, result))
+        COLLECTOR_ERROR(X, UnknownTypeSize,
+                .type = ir_print_type_v2(X->C, result),
+                .span = type->hdr.span);
+    return result;
+}
+
+
 static IrTypeList *collect_types(struct ItemCollector *X, struct HirTypeList *types)
 {
     if (types == NULL) return NULL;
@@ -269,7 +280,7 @@ static struct IrFieldDefs *collect_field_defs(struct ItemCollector *X, struct Hi
 
     LIST_FOREACH (fields, pdecl) {
         struct HirFieldDecl const *d = HirGetFieldDecl(*pdecl);
-        IrType *type = collect_type(X, d->tag);
+        IrType *type = collect_sized_type(X, d->tag);
         SET_TYPE(X, d->id, type);
 
         struct IrFieldDef *def = ir_new_field_def(X->C, d->did, d->ident.name, d->is_pub);
@@ -356,19 +367,12 @@ static struct IrVariantDefs *collect_variant_defs(struct ItemCollector *X, struc
 
 static paw_Bool is_self_param(struct ItemCollector *X, struct HirDecl *decl)
 {
-    struct HirParamDecl *param = HirGetParamDecl(decl);
+    struct HirParamDecl const *param = HirGetParamDecl(decl);
     return pawS_eq(param->ident.name, CSTR(X, CSTR_SELF));
 }
 
 static void collect_param_types(struct ItemCollector *X, struct HirDeclList *params)
 {
-    if (params == NULL) return;
-    struct HirDecl *const *pdecl;
-    LIST_FOREACH (params, pdecl) {
-        struct HirParamDecl *d = HirGetParamDecl(*pdecl);
-        IrType *type = collect_type(X, d->tag);
-        SET_TYPE(X, d->id, type);
-    }
 }
 
 static void collect_field_types(struct ItemCollector *X, struct HirDeclList *fields)
@@ -419,32 +423,34 @@ static void finish_module(struct ItemCollector *X)
     X->pm = NULL;
 }
 
-static void collect_bound_traits_(struct ItemCollector *X, DeclId did, HirBoundList *bounds, IrConstraints *result)
+static void collect_bound_traits_(struct ItemCollector *X, struct SourceSpan span, DeclId did, HirBoundList *bounds, IrConstraints *result)
 {
     IrType *generic = ir_get_def_type(X->C, did);
+    IrTraitList *tbounds = IrTraitList_new(ALLOCATOR_OF(X->C));
+    ir_set_trait_bounds(X->C, did, tbounds);
     if (bounds != NULL) {
-        IrTraitList *tbounds = IrTraitList_new(ALLOCATOR_OF(X->C));
         LIST_XFOREACH (bounds, struct HirGenericBound const, pbound) {
             struct HirSegment const last = HirSegments_last(pbound->path.segments);
             DeclId const did = resolve_trait_segment(X, last);
 
-            IrGenericArgs *args = IrGenericArgs_new(ALLOCATOR_OF(X->C));
-            IrGenericArgs_push(args, IrGenericArg_from_type(generic));
-            IrTrait *trait = ir_new_trait(X->C, did, args);
-            IrTraitList_push(tbounds, trait);
-            IrConstraints_push(result, (struct IrConstraint){
-                        .kind = IR_CONSTRAINT_IMPL_TRAIT,
-                        .span = pbound->path.span,
-                        .parent = did,
-                        .impl.type = generic,
-                        .impl.trait = trait,
-                    });
+            if (!pbound->is_maybe) {
+                IrGenericArgs *args = IrGenericArgs_new(ALLOCATOR_OF(X->C));
+                IrGenericArgs_push(args, IrGenericArg_from_type(generic));
+                IrTrait *trait = ir_new_trait(X->C, did, args);
+                IrTraitList_push(tbounds, trait);
+                IrConstraints_push(result, (struct IrConstraint){
+                            .kind = IR_CONSTRAINT_IMPL_TRAIT,
+                            .span = pbound->path.span,
+                            .parent = did,
+                            .impl.type = generic,
+                            .impl.trait = trait,
+                        });
+            }
         }
-        ir_set_trait_bounds(X->C, did, tbounds);
-
-        struct IrGenericDef *def = ir_get_generic_def(X->C, did);
-        if (def != NULL) def->type.bounds = tbounds;
     }
+
+    struct IrGenericDef *def = ir_get_generic_def(X->C, did);
+    if (def != NULL) def->type.bounds = tbounds;
 }
 
 static void collect_bound_args_(struct ItemCollector *X, DeclId did, HirBoundList *bounds, IrConstraints *result)
@@ -466,32 +472,74 @@ static void collect_bound_args_(struct ItemCollector *X, DeclId did, HirBoundLis
     }
 }
 
+static void maybe_add_implicit_bounds(struct ItemCollector *X, struct SourceSpan span, DeclId did, HirBoundList *bounds, IrConstraints *result)
+{
+    paw_Bool implicitly_sized = PAW_TRUE;
+    DeclId const sized_did = X->C->core_traits[CORE_TRAIT_SIZED];
+    IrType *generic = ir_get_def_type(X->C, did);
+    IrTraitList *tbounds = ir_get_trait_bounds(X->C, did);
+    if (bounds != NULL) {
+        LIST_XFOREACH (bounds, struct HirGenericBound const, pbound) {
+            struct HirSegment const last = HirSegments_last(pbound->path.segments);
+            DeclId const did = resolve_trait_segment(X, last);
+
+            if (!pbound->is_maybe) {
+                // normal trait bound
+            } else if (!P_ID_EQUALS(did, sized_did)) {
+                pawErr_generic_error(ENV(X), X->pm->name, span,
+                        "\"maybe\" modifier (`?`) can only appear on `?Sized` trait bound");
+            } else {
+                // found `?Sized` bound
+                implicitly_sized = PAW_FALSE;
+            }
+        }
+    }
+
+    if (implicitly_sized) {
+        // add implicit `T: Sized` bound
+        IrGenericArgs *args = IrGenericArgs_new(ALLOCATOR_OF(X->C));
+        IrGenericArgs_push(args, IrGenericArg_from_type(generic));
+        IrTrait *sized = ir_new_trait(X->C, sized_did, args);
+        IrTraitList_push(tbounds, sized);
+        IrConstraints_push(result, (struct IrConstraint){
+                    .kind = IR_CONSTRAINT_IMPL_TRAIT,
+                    .parent = did,
+                    .impl.type = generic,
+                    .impl.trait = sized,
+                    .span = span,
+                });
+    }
+}
+
+
 static void collect_bound_traits(struct ItemCollector *X, struct HirGenericDecl const *d, IrConstraints *result)
 {
     IrType *generic = ir_get_def_type(X->C, d->did);
+    IrTraitList *bounds = IrTraitList_new(ALLOCATOR_OF(X->C));
     if (d->t.bounds != NULL) {
-        IrTraitList *bounds = IrTraitList_new(ALLOCATOR_OF(X->C));
         LIST_XFOREACH (d->t.bounds, struct HirGenericBound const, pbound) {
             struct HirSegment const last = HirSegments_last(pbound->path.segments);
             DeclId const did = resolve_trait_segment(X, last);
 
-            IrGenericArgs *args = IrGenericArgs_new(ALLOCATOR_OF(X->C));
-            IrGenericArgs_push(args, IrGenericArg_from_type(generic));
-            IrTrait *trait = ir_new_trait(X->C, did, args);
-            IrTraitList_push(bounds, trait);
-            IrConstraints_push(result, (struct IrConstraint){
-                        .kind = IR_CONSTRAINT_IMPL_TRAIT,
-                        .span = pbound->path.span,
-                        .parent = d->did,
-                        .impl.type = generic,
-                        .impl.trait = trait,
-                    });
+            if (!pbound->is_maybe) {
+                IrGenericArgs *args = IrGenericArgs_new(ALLOCATOR_OF(X->C));
+                IrGenericArgs_push(args, IrGenericArg_from_type(generic));
+                IrTrait *trait = ir_new_trait(X->C, did, args);
+                IrTraitList_push(bounds, trait);
+                IrConstraints_push(result, (struct IrConstraint){
+                            .kind = IR_CONSTRAINT_IMPL_TRAIT,
+                            .span = pbound->path.span,
+                            .parent = d->did,
+                            .impl.type = generic,
+                            .impl.trait = trait,
+                        });
+            }
         }
-        ir_set_trait_bounds(X->C, d->did, bounds);
-
-        struct IrGenericDef *def = ir_get_generic_def(X->C, d->did);
-        if (def != NULL) def->type.bounds = bounds;
     }
+    ir_set_trait_bounds(X->C, d->did, bounds);
+
+    struct IrGenericDef *def = ir_get_generic_def(X->C, d->did);
+    if (def != NULL) def->type.bounds = bounds;
 }
 
 static void collect_bound_args(struct ItemCollector *X, struct HirGenericDecl const *d, IrConstraints *result)
@@ -500,14 +548,15 @@ static void collect_bound_args(struct ItemCollector *X, struct HirGenericDecl co
     if (d->t.bounds != NULL) {
         IrTraitList *bounds = ir_get_trait_bounds(X->C, d->did);
 
-        IrTrait *const *ptrait;
-        struct HirGenericBound const *pbound;
-        LIST_ZIP (d->t.bounds, pbound, bounds, ptrait) {
-            IrTrait *trait = *ptrait;
-            struct HirSegment const last = HirSegments_last(pbound->path.segments);
-            if (last.args != NULL) {
-                collect_equals_constraints(X, last.args, generic, trait, result);
-                collect_trait_args(X, last.args, trait->args);
+        int index = 0;
+        LIST_XFOREACH (d->t.bounds, struct HirGenericBound const, boundp) {
+            if (!boundp->is_maybe) {
+                IrTrait *trait = IrTraitList_get(bounds, index++);
+                struct HirSegment const last = HirSegments_last(boundp->path.segments);
+                if (last.args != NULL) {
+                    collect_equals_constraints(X, last.args, generic, trait, result);
+                    collect_trait_args(X, last.args, trait->args);
+                }
             }
         }
     }
@@ -518,16 +567,20 @@ static void collect_assoc_type_bounds(struct ItemCollector *X, struct HirDeclLis
     if (assoc_types != NULL) {
         LIST_XFOREACH (assoc_types, struct HirDecl *const, pdecl) {
             struct HirTypeDecl const *d = HirGetTypeDecl(*pdecl);
-            collect_bound_traits_(X, d->did, d->bounds, result);
+            collect_bound_traits_(X, d->span, d->did, d->bounds, result);
         }
         LIST_XFOREACH (assoc_types, struct HirDecl *const, pdecl) {
             struct HirTypeDecl const *d = HirGetTypeDecl(*pdecl);
             collect_bound_args_(X, d->did, d->bounds, result);
         }
+        LIST_XFOREACH (assoc_types, struct HirDecl *const, pdecl) {
+            struct HirTypeDecl const *d = HirGetTypeDecl(*pdecl);
+            maybe_add_implicit_bounds(X, d->span, d->did, d->bounds, result);
+        }
     }
 }
 
-static void collect_generic_bounds(struct ItemCollector *X, struct HirDeclList *generics, IrConstraints *result)
+static void collect_generic_bounds(struct ItemCollector *X, struct HirDeclList *generics, IrConstraints *result, paw_Bool has_self)
 {
     if (generics != NULL) {
         // Collection of generic bounds must be performed in 2 passes since traits may have as
@@ -543,6 +596,12 @@ static void collect_generic_bounds(struct ItemCollector *X, struct HirDeclList *
         LIST_XFOREACH (generics, struct HirDecl *const, pdecl) {
             struct HirGenericDecl const *d = HirGetGenericDecl(*pdecl);
             if (d->is_type) collect_bound_args(X, d, result);
+        }
+        int index = 0;
+        LIST_XFOREACH (generics, struct HirDecl *const, pdecl) {
+            struct HirGenericDecl const *d = HirGetGenericDecl(*pdecl);
+            if (d->is_type && (!has_self || index++ != 0))
+                maybe_add_implicit_bounds(X, d->span, d->did, d->t.bounds, result);
         }
     }
 }
@@ -626,14 +685,15 @@ static void collect_adt_def(struct ItemCollector *X, struct HirAdtDecl const *d)
         struct IrAdtDef *r = ir_new_adt_def(X->C, d->did, d->ident.name,
                 generics, NULL, d->is_pub, d->is_struct);
         AdtDefMap_insert(X->C->adt_defs, d->did, r);
+        r->is_sized = PAW_TRUE;
     }
 }
 
-static void collect_fn_def(struct ItemCollector *X, struct HirFnDecl const *d)
+static void collect_fn_def(struct ItemCollector *X, struct HirFnDecl const *d, DeclId parent)
 {
     IrGenericDefs *generics = get_generic_defs(X, d->did);
     struct IrFnDef *r = ir_new_fn_def(X->C, d->did, d->ident.name,
-            generics, NULL, NULL, INVALID_DECL_ID, d->is_pub);
+            generics, NULL, NULL, parent, d->is_pub);
     FnDefMap_insert(X->C->fn_defs, d->did, r);
 }
 
@@ -652,7 +712,7 @@ static void collect_trait_def(struct ItemCollector *X, struct HirTraitDecl const
     LIST_XFOREACH (d->methods, struct HirDecl *const, p) {
         struct HirFnDecl *fn = HirGetFnDecl(*p);
         collect_generic_defs(X, fn->did, fn->generics);
-        collect_fn_def(X, fn);
+        collect_fn_def(X, fn, d->did);
     }
 
     IrGenericDefs *generics = get_generic_defs(X, d->did);
@@ -667,6 +727,7 @@ static void collect_impl_def(struct ItemCollector *X, struct HirImplDecl const *
     IrGenericDefs *generics = get_generic_defs(X, d->did);
 
     IrType *type = collect_type(X, d->type);
+    set_def_type(X, d->did, type);
     SET_TYPE(X, d->id, type);
 
     IrAssocItems *items = IrAssocItems_new(ALLOCATOR_OF(X->C));
@@ -691,7 +752,7 @@ static void collect_impl_def(struct ItemCollector *X, struct HirImplDecl const *
     ImplMap_insert(X->C->impl_defs, d->did, impl_def);
 
     LIST_XFOREACH (d->methods, struct HirDecl *const, p)
-        collect_fn_def(X, HirGetFnDecl(*p));
+        collect_fn_def(X, HirGetFnDecl(*p), d->did);
 
     if (IrIsGeneric(ir_remove_indirection(X->C, type))) {
         if (trait == NULL)
@@ -736,11 +797,6 @@ static void collect_generics(struct ItemCollector *X, struct HirModule m)
         } else if (HirIsImplDecl(*p)) {
             struct HirImplDecl const *d = HirGetImplDecl(*p);
             collect_generic_defs(X, d->did, d->generics);
-            {
-                IrType *type = collect_type(X, d->type);
-                set_def_type(X, d->did, type);
-                SET_TYPE(X, d->id, type);
-            }
 
             LIST_XFOREACH (d->methods, struct HirDecl *const, pmethod) {
                 struct HirFnDecl const *method = HirGetFnDecl(*pmethod);
@@ -756,7 +812,7 @@ static void collect_definitions(struct ItemCollector *X, struct HirModule m)
         if (HirIsImplDecl(*p)) {
             collect_impl_def(X, HirGetImplDecl(*p));
         } else if (HirIsFnDecl(*p)) {
-            collect_fn_def(X, HirGetFnDecl(*p));
+            collect_fn_def(X, HirGetFnDecl(*p), INVALID_DECL_ID);
         }
     }
 }
@@ -770,6 +826,15 @@ static void add_self_bound(struct ItemCollector *X, DeclId trait_did, struct Hir
     IrTraitBounds_insert(X->C->ir_trait_bounds, g->did, bounds);
 }
 
+static paw_Bool is_sized_constraint(struct ItemCollector *X, struct IrConstraint c)
+{
+    if (c.kind == IR_CONSTRAINT_IMPL_TRAIT) {
+        DeclId const sized = X->C->core_traits[CORE_TRAIT_SIZED];
+        return P_ID_EQUALS(c.impl.trait->did, sized);
+    }
+    return PAW_FALSE;
+}
+
 static void collect_constraints_from(struct ItemCollector *X, struct HirDecl *decl)
 {
     IrConstraints *constraints = IrConstraints_new(ALLOCATOR_OF(X->C));
@@ -781,20 +846,25 @@ static void collect_constraints_from(struct ItemCollector *X, struct HirDecl *de
     }
     if (HirIsAdtDecl(decl)) {
         struct HirAdtDecl const *d = HirGetAdtDecl(decl);
-        collect_generic_bounds(X, d->generics, constraints);
+        collect_generic_bounds(X, d->generics, constraints, PAW_FALSE);
     } else if (HirIsTraitDecl(decl)) {
         struct HirTraitDecl const *d = HirGetTraitDecl(decl);
-        collect_generic_bounds(X, d->generics, constraints);
+        X->in_trait_decl = PAW_TRUE;
+        collect_generic_bounds(X, d->generics, constraints, PAW_TRUE);
         add_self_bound(X, d->did, HirDeclList_first(d->generics));
-        collect_assoc_type_bounds(X, d->types, constraints);
+        IrConstraints *predicates = IrConstraints_new(ALLOCATOR_OF(X->C));
+        collect_assoc_type_bounds(X, d->types, predicates);
+        IrConstraintsMap_insert(X->C->ir_predicates, d->did, predicates);
+//        collect_assoc_type_bounds(X, d->types, constraints);
         paw_assert(X->outer_constraints == NULL);
         X->outer_constraints = constraints;
         LIST_XFOREACH (d->methods, struct HirDecl *const, p)
             collect_constraints_from(X, *p);
+        X->in_trait_decl = PAW_FALSE;
         X->outer_constraints = NULL;
     } else if (HirIsImplDecl(decl)) {
         struct HirImplDecl const *d = HirGetImplDecl(decl);
-        collect_generic_bounds(X, d->generics, constraints);
+        collect_generic_bounds(X, d->generics, constraints, PAW_FALSE);
         paw_assert(X->outer_constraints == NULL);
         X->outer_constraints = constraints;
         LIST_XFOREACH (d->methods, struct HirDecl *const, p)
@@ -802,13 +872,14 @@ static void collect_constraints_from(struct ItemCollector *X, struct HirDecl *de
         X->outer_constraints = NULL;
     } else if (HirIsTypeDecl(decl)) {
         struct HirTypeDecl const *d = HirGetTypeDecl(decl);
-        collect_generic_bounds(X, d->generics, constraints);
-        if (constraints->count > 0)
+        collect_generic_bounds(X, d->generics, constraints, PAW_FALSE);
+        if (d->generics != NULL && !(constraints->count == 1
+                    && is_sized_constraint(X, IrConstraints_first(constraints))))
             COLLECTOR_ERROR(X, Unsupported, d->span);
         collect_type_decl(X, d);
     } else if (HirIsFnDecl(decl)) {
         struct HirFnDecl const *d = HirGetFnDecl(decl);
-        collect_generic_bounds(X, d->generics, constraints);
+        collect_generic_bounds(X, d->generics, constraints, PAW_FALSE);
     }
 
     IrConstraintsMap_insert(X->C->ir_constraints, decl->hdr.did, constraints);
@@ -978,7 +1049,7 @@ static void solve_impl_decl(struct ItemCollector *X, struct HirImplDecl *d)
             LIST_XFOREACH (trait_args, IrGenericArg const, t)
                 IrGenericArgs_push(args, *t);
 
-            // add inference variables for generics defined on trait method
+            // add inference variables for generics defined on the trait method
             LIST_XFOREACH (trait_fn_def->generics, struct IrGenericDef *const, pparam)
                 IrGenericArgs_push(args, ir_instantiate(X->C, (*pparam)->did, (*pparam)->span));
         }
@@ -1107,11 +1178,12 @@ static void collect_local_type_decl(struct HirVisitor *V, struct HirTypeDecl *d)
     struct ItemCollector *X = V->ud;
     IrConstraints *constraints = IrConstraints_new(ALLOCATOR_OF(X->C));
 
+    // TODO: this should be parameterized on Self if inside a default trait method
     collect_generic_defs(X, d->did, d->generics);
-    collect_generic_bounds(X, d->generics, constraints);
+    collect_generic_bounds(X, d->generics, constraints, PAW_FALSE);
     IrType *rhs = collect_type_decl(X, d);
 
-    if (constraints->count > 0)
+    if (d->generics != NULL && IrConstraints_len(constraints) != HirDeclList_len(d->generics))
         COLLECTOR_ERROR(X, Unsupported, d->span);
     IrConstraintsMap_insert(X->C->ir_constraints, d->did, constraints);
 
@@ -1170,12 +1242,22 @@ static void collect_fn_decl(struct ItemCollector *X, struct HirFnDecl *d)
     IrGenericArgs *generics = ir_get_generic_args(X->C, d->did);
     if (d->body != NULL)
         collect_local_type_aliases(X, d->body);
-    collect_param_types(X, d->params);
+
+    {
+        unsigned index = 0;
+        LIST_XFOREACH (d->params, struct HirDecl *const, declp) {
+            struct HirParamDecl *d = HirGetParamDecl(*declp);
+            IrType *type = index++ != 0 || !is_self_param(X, *declp)
+                ? collect_sized_type(X, d->tag)
+                : collect_type(X, d->tag);
+            SET_TYPE(X, d->id, type);
+        }
+    }
 
     IrGenericArgs *args = IrGenericArgs_new(ALLOCATOR_OF(X->C));
     IrTypeList *params = hir_collect_decl_types(X->C, d->params);
 
-    IrType *result = collect_type(X, d->result);
+    IrType *result = collect_sized_type(X, d->result);
     IrType *type = ir_new_signature(X->C, d->did, args);
     SET_TYPE(X, d->id, type);
 

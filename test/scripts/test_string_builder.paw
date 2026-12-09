@@ -9,21 +9,38 @@ use string_builder::Builder;
 //    assert(b.string().is_empty());
 //}
 
+use slice;
+
+struct CopyIter<T> {
+    iter: slice::Iter<T>
+}
+
+impl<T: Copy> Iterator for CopyIter<T> {
+    type Item = T;
+
+    fn next(*mut self) -> Option<T> {
+        Some(*self.iter.next()?)
+    }
+}
+
+fn copied(t: *str) -> CopyIter<char> {
+    CopyIter{iter: t.into_iter()}
+}
+
 #[test]
 pub fn builder_produces_expected_results() {
-    let b = Builder::new();
-    b.append("x").unwrap();
-//    b.append_char('H').unwrap();
-//    b.append_char('e').unwrap();
-//    b.append("llo,").unwrap();
-//    b.append_char(' ').unwrap();
-//    b.append_char('w').unwrap();
-//    b.append("orl").unwrap();
-//    b.append_char('d').unwrap();
-//    b.append_char('!').unwrap();
-//    b.append("").unwrap();
-//
+    let mut b = Builder::new();
+    b.append_char('H').unwrap();
+    b.append_char('e').unwrap();
+    b.append(copied("llo,")).unwrap();
+    b.append_char(' ').unwrap();
+    b.append_char('w').unwrap();
+    b.append(copied("orl")).unwrap();
+    b.append_char('d').unwrap();
+    b.append_char('!').unwrap();
+    b.append(copied("")).unwrap();
+
     let s = b.string();
-//    assert(s.to_slice().eq(&"Hello, world!".to_slice()));
+    assert(s.as_slice().eq("Hello, world!".as_slice()));
 }
 

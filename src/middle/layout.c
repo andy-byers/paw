@@ -97,7 +97,7 @@ static struct IrLayout compute_typelist_layout(struct LayoutState *L, IrTypeList
 static struct IrLayout fatptr_layout(struct LayoutState *L, IrType *pointee)
 {
     IrTypeList *fields = IrTypeList_new(ALLOCATOR_OF(L->C));
-    IrTypeList_push(fields, ir_new_ptr(L->C, pointee));
+    IrTypeList_push(fields, ir_new_ptr(L->C, pointee, PAW_FALSE)); // TODO
     IrTypeList_push(fields, ir_new_int(L->C, IR_USIZE));
     return compute_typelist_layout(L, fields);
 }

@@ -1,6 +1,6 @@
 // mod_c.paw
 
-pub fn choose(b: bool) -> str {
+pub fn choose(b: bool) -> *str {
     if b { "abc" }
     else { "def" }
 }

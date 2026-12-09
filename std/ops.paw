@@ -7,15 +7,18 @@ pub use mem;
 use ptr;
 use slice;
 
+pub trait Sized {}
+
+
 pub trait Drop {
-    fn drop(*self);
+    fn drop(*mut self);
 }
 
 
-pub trait Copy {}
+pub trait Copy: Sized {}
 
 
-pub trait Clone {
+pub trait Clone: Sized {
     fn clone(*self) -> Self;
 }
 
@@ -105,7 +108,7 @@ pub trait Shr<Rhs> {
 }
 
 
-pub trait Eq<Rhs> {
+pub trait Eq<Rhs: ?Sized> {
     fn eq(*self, rhs: *Rhs) -> bool;
 }
 
@@ -116,22 +119,22 @@ pub enum Ordering {
     Greater,
 }
 
-pub trait Ord<Rhs>: Eq<Rhs> {
+pub trait Ord<Rhs: ?Sized>: Eq<Rhs> {
     fn cmp(*self, rhs: *Rhs) -> Ordering;
 }
 
 
 pub trait Increment {
-    fn increment(*self);
+    fn increment(*mut self);
 }
 
 
-pub trait Default {
+pub trait Default: Sized {
     fn default() -> Self;
 }
 
 
-pub trait From<T> {
+pub trait From<T>: Sized {
     fn from(from: T) -> Self;
 }
 
@@ -141,24 +144,34 @@ pub trait Into<T> {
 }
 
 
-pub trait AsPtr<T> {
+pub trait AsPtr<T: ?Sized> {
     fn as_ptr(*self) -> *T;
 }
 
 
-pub trait ToSlice<T> {
-    fn to_slice(*self) -> []T;
+pub trait AsPtrMut<T: ?Sized> {
+    fn as_ptr_mut(*mut self) -> *mut T;
 }
 
 
-//pub trait ToSliceMut<T> {
-//    fn to_slice_mut(*mut self) -> []mut T;
-//}
+pub trait AsSlice<T> {
+    fn as_slice(*self) -> *[T];
+}
+
+
+pub trait AsSliceMut<T> {
+    fn as_slice_mut(*mut self) -> *mut [T];
+}
 
 
 pub trait Index<Idx> {
-    type Output;
+    type Output: ?Sized;
     fn index(*self, index: Idx) -> *Self::Output;
+}
+
+pub trait IndexMut<Idx> {
+    type Output: ?Sized;
+    fn index_mut(*mut self, index: Idx) -> *mut Self::Output;
 }
 
 
@@ -172,7 +185,7 @@ pub trait IntoIterator {
 pub trait Iterator {
     type Item;
 
-    fn next(*self) -> Option<Self::Item>;
+    fn next(*mut self) -> Option<Self::Item>;
 }
 
 
@@ -253,7 +266,7 @@ impl Ord<Self> for char {
 }
 
 impl Increment for char {
-    fn increment(*self) { 
+    fn increment(*mut self) { 
         *self = (*self as int8 + 1) as char; 
     }
 }
@@ -265,21 +278,13 @@ impl Default for char {
 }
 
 
-impl Copy for str {}
-
-impl Clone for str {
-    fn clone(*self) -> Self {
-        *self
-    }
-}
-
 impl AsPtr<char> for str {
     #[extern = "paw_str_as_ptr"]
     fn as_ptr(*self) -> *char;
 }
 
-impl ToSlice<char> for str {
-    fn to_slice(*self) -> []char {
+impl AsSlice<char> for str {
+    fn as_slice(*self) -> *[char] {
         let (p, n) = self.into_raw_parts();
         slice::from_raw_parts(p, n)
     }
@@ -287,20 +292,14 @@ impl ToSlice<char> for str {
 
 impl Ord<Self> for str {
     fn cmp(*self, rhs: *Self) -> Ordering { 
-        if *self < *rhs {
-            Ordering::Less
-        } else if *self > *rhs {
-            Ordering::Greater
-        } else {
-            Ordering::Equal
-        }
+        self.as_slice().cmp(rhs.as_slice())
     }
 }
 
 impl Index<usize> for str {
     type Output = char;
     fn index(*self, index: usize) -> *char {
-        if index > self.len() {
+        if index >= self.len() {
             panic("index out of bounds");
         }
         assert(index <= ISIZE_MAX as usize);
@@ -310,39 +309,42 @@ impl Index<usize> for str {
 
 impl Hash for str { 
     fn hash(*self) -> uint64 {
-        self.to_slice().hash()
+        self.as_slice().hash()
     }
 }
 
 impl Eq<Self> for str { 
     fn eq(*self, rhs: *Self) -> bool { 
-        *self == *rhs
+        self.as_slice().eq(rhs.as_slice())
     }
 }
 
-impl Default for str {
+impl Default for *str {
     fn default() -> Self {
         ""
     }
 }
 
-impl IntoIterator for str {
+impl IntoIterator for *str {
     type Item = *char;
     type IntoIter = slice::Iter<char>;
     fn into_iter(self) -> Self::IntoIter {
-        self.to_slice().into_iter()
+        self.as_slice().into_iter()
     }
 }
 
 
-impl<T> Copy for []T {}
-
-impl<T> AsPtr<T> for []T {
+impl<T> AsPtr<T> for [T] {
     #[extern = "paw_slice_as_ptr"]
     fn as_ptr(*self) -> *T;
 }
 
-impl<T> Index<usize> for []T {
+impl<T> AsPtrMut<T> for [T] {
+    #[extern = "paw_slice_as_ptr"]
+    fn as_ptr_mut(*mut self) -> *mut T;
+}
+
+impl<T> Index<usize> for [T] {
     type Output = T;
     fn index(*self, index: usize) -> *T {
         if index > self.len() {
@@ -353,23 +355,39 @@ impl<T> Index<usize> for []T {
     }
 }
 
-impl<T> ToSlice<T> for []T {
-    fn to_slice(*self) -> []T {
+impl<T> AsSlice<T> for *[T] {
+    fn as_slice(*self) -> *[T] {
         *self
     }
 }
 
-impl Hash for []char {
+impl<T> IndexMut<usize> for [T] {
+    type Output = T;
+    fn index_mut(*mut self, index: usize) -> *mut T {
+        if index > self.len() {
+            panic("index out of bounds");
+        }
+        assert(index < ISIZE_MAX as usize);
+        ptr::add_mut(self.as_ptr_mut(), index as isize)
+    }
+}
+
+impl<T> AsSliceMut<T> for [T] {
+    fn as_slice_mut(*mut self) -> *mut [T] {
+        self
+    }
+}
+
+impl Hash for [char] {
     fn hash(*self) -> uint64 {
         builtin_hash_bytes(self.as_ptr(), self.len(), 0)
     }
 }
 
-impl Ord<Self> for []char {
+impl Ord<Self> for [char] {
     fn cmp(*self, rhs: *Self) -> Ordering {
-        let r = builtin_rawcmp(self.as_ptr(), self.len(), 
-            rhs.as_ptr(), rhs.len());
-        match builtin_rawcmp(self.as_ptr(), self.len(), 
+        match builtin_rawcmp(
+                self.as_ptr(), self.len(), 
                 rhs.as_ptr(), rhs.len()) {
             r if r < 0 => Ordering::Less,
             r if r > 0 => Ordering::Greater,
@@ -378,7 +396,7 @@ impl Ord<Self> for []char {
     }
 }
 
-impl<T: Eq<T>> Eq<Self> for []T {
+impl<T: Eq<T>> Eq<Self> for [T] {
     fn eq(*self, rhs: *Self) -> bool {
         if self.len() != rhs.len() {
             return false;
@@ -396,7 +414,14 @@ impl<T: Eq<T>> Eq<Self> for []T {
 impl Copy for () {}
 impl Copy for bool {}
 impl Copy for char {}
-impl<T> Copy for *T {}
+
+impl<T: ?Sized> Copy for *T {}
+
+impl<T: ?Sized> Clone for *T {
+    fn clone(*self) -> Self {
+        *self
+    }
+}
 
 
 impl Clone for () {
@@ -486,7 +511,7 @@ pub struct RangeIter<T> {
 impl<T: Clone + Ord<T> + Increment> Iterator for RangeIter<T> {
     type Item = T;
 
-    fn next(*self) -> Option<Self::Item> {
+    fn next(*mut self) -> Option<Self::Item> {
         match self.start.cmp(&self.end) {
             Ordering::Less => {
                 let current = self.start.clone();
@@ -508,7 +533,7 @@ pub struct RangeInclusiveIter<T> {
 impl<T: Clone + Ord<T> + Increment> Iterator for RangeInclusiveIter<T> {
     type Item = T;
 
-    fn next(*self) -> Option<Self::Item> {
+    fn next(*mut self) -> Option<Self::Item> {
         if self.done { return None; } 
         match self.start.cmp(&self.end) {
             Ordering::Less => {
@@ -536,7 +561,7 @@ pub struct RangeFromIter<T> {
 impl<T: Clone + Ord<T> + Increment> Iterator for RangeFromIter<T> {
     type Item = T;
 
-    fn next(*self) -> Option<Self::Item> {
+    fn next(*mut self) -> Option<Self::Item> {
         let current = self.start.clone();
         self.start.increment();
         Some(current)
@@ -545,22 +570,22 @@ impl<T: Clone + Ord<T> + Increment> Iterator for RangeFromIter<T> {
 
 
 // From https://en.wikipedia.org/wiki/Xorshift#Initialization
-fn mix64(x: uint64) -> uint64 {
+fn mix64(mut x: uint64) -> uint64 {
 	x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9;
 	x = (x ^ (x >> 27)) * 0x94D049BB133111EB;
 	return x ^ (x >> 31);
 }
 
-fn builtin_hash_bytes(bytes: *char, length: usize, hash: uint64) -> uint64
+fn builtin_hash_bytes(mut bytes: *char, mut length: usize, hash: uint64) -> uint64
 {
     let next_u64 = |p, n| {
         let u = 0u64;
-        ptr::copy_nonoverlapping(p, &u as *char, n);
+        ptr::copy_nonoverlapping(p, &u as *mut char, n);
         u
     };
 
     let N = mem::sizeof::<uint64>();
-    let h = mix64(hash ^ length as uint64);
+    let mut h = mix64(hash ^ length as uint64);
     while (length >= N) {
         let x = next_u64(bytes, N);
 
@@ -612,8 +637,8 @@ pub struct ManuallyDrop<T> {
 }
 
 impl<T> ManuallyDrop<T> {
-    pub fn drop(*self) {
-        mem::drop_in_place(&self.value);
+    pub fn drop(*mut self) {
+        mem::drop_in_place(&mut self.value);
     }
 }
 
@@ -621,7 +646,7 @@ impl<T> ManuallyDrop<T> {
 // TODO: This is a helper to make range indexing more ergonomic until Index can be specialized for Range* types (need unsized types so Index can return a slice, i.e. slices need to be a pointer type)
 pub trait IndexRange<Idx> {
     type Output;
-    fn index_range(*self, index: Idx) -> []Self::Output;
+    fn index_range(*self, index: Idx) -> *[Self::Output];
 }
 
 // NOTE: below this line are the many impls of various core traits for integer/float types
@@ -641,7 +666,7 @@ impl BitXor<Self> for int8 { type Output = Self; fn bit_xor(self, rhs: Self) -> 
 impl Shl<Self> for int8 { type Output = Self; fn shl(self, rhs: Self) -> Self { self << rhs } }
 impl Shr<Self> for int8 { type Output = Self; fn shr(self, rhs: Self) -> Self { self >> rhs } }
 impl Eq<Self> for int8 { fn eq(*self, rhs: *Self) -> bool { *self == *rhs } }
-impl Increment for int8 { fn increment(*self) { *self += 1; } }
+impl Increment for int8 { fn increment(*mut self) { *self += 1; } }
 impl Default for int8 { fn default() -> Self { 0 } }
 
 impl Copy for int16 {}
@@ -659,7 +684,7 @@ impl BitXor<Self> for int16 { type Output = Self; fn bit_xor(self, rhs: Self) ->
 impl Shl<Self> for int16 { type Output = Self; fn shl(self, rhs: Self) -> Self { self << rhs } }
 impl Shr<Self> for int16 { type Output = Self; fn shr(self, rhs: Self) -> Self { self >> rhs } }
 impl Eq<Self> for int16 { fn eq(*self, rhs: *Self) -> bool { *self == *rhs } }
-impl Increment for int16 { fn increment(*self) { *self += 1; } }
+impl Increment for int16 { fn increment(*mut self) { *self += 1; } }
 impl Default for int16 { fn default() -> Self { 0 } }
 
 impl Copy for int32 {}
@@ -677,7 +702,7 @@ impl BitXor<Self> for int32 { type Output = Self; fn bit_xor(self, rhs: Self) ->
 impl Shl<Self> for int32 { type Output = Self; fn shl(self, rhs: Self) -> Self { self << rhs } }
 impl Shr<Self> for int32 { type Output = Self; fn shr(self, rhs: Self) -> Self { self >> rhs } }
 impl Eq<Self> for int32 { fn eq(*self, rhs: *Self) -> bool { *self == *rhs } }
-impl Increment for int32 { fn increment(*self) { *self += 1; } }
+impl Increment for int32 { fn increment(*mut self) { *self += 1; } }
 impl Default for int32 { fn default() -> Self { 0 } }
 
 impl Copy for int64 {}
@@ -695,7 +720,7 @@ impl BitXor<Self> for int64 { type Output = Self; fn bit_xor(self, rhs: Self) ->
 impl Shl<Self> for int64 { type Output = Self; fn shl(self, rhs: Self) -> Self { self << rhs } }
 impl Shr<Self> for int64 { type Output = Self; fn shr(self, rhs: Self) -> Self { self >> rhs } }
 impl Eq<Self> for int64 { fn eq(*self, rhs: *Self) -> bool { *self == *rhs } }
-impl Increment for int64 { fn increment(*self) { *self += 1; } }
+impl Increment for int64 { fn increment(*mut self) { *self += 1; } }
 impl Default for int64 { fn default() -> Self { 0 } }
 
 impl Copy for isize {}
@@ -713,7 +738,7 @@ impl BitXor<Self> for isize { type Output = Self; fn bit_xor(self, rhs: Self) ->
 impl Shl<Self> for isize { type Output = Self; fn shl(self, rhs: Self) -> Self { self << rhs } }
 impl Shr<Self> for isize { type Output = Self; fn shr(self, rhs: Self) -> Self { self >> rhs } }
 impl Eq<Self> for isize { fn eq(*self, rhs: *Self) -> bool { *self == *rhs } }
-impl Increment for isize { fn increment(*self) { *self += 1; } }
+impl Increment for isize { fn increment(*mut self) { *self += 1; } }
 impl Default for isize { fn default() -> Self { 0 } }
 
 impl Copy for uint8 {}
@@ -731,7 +756,7 @@ impl BitXor<Self> for uint8 { type Output = Self; fn bit_xor(self, rhs: Self) ->
 impl Shl<Self> for uint8 { type Output = Self; fn shl(self, rhs: Self) -> Self { self << rhs } }
 impl Shr<Self> for uint8 { type Output = Self; fn shr(self, rhs: Self) -> Self { self >> rhs } }
 impl Eq<Self> for uint8 { fn eq(*self, rhs: *Self) -> bool { *self == *rhs } }
-impl Increment for uint8 { fn increment(*self) { *self += 1; } }
+impl Increment for uint8 { fn increment(*mut self) { *self += 1; } }
 impl Default for uint8 { fn default() -> Self { 0 } }
 
 impl Copy for uint16 {}
@@ -749,7 +774,7 @@ impl BitXor<Self> for uint16 { type Output = Self; fn bit_xor(self, rhs: Self) -
 impl Shl<Self> for uint16 { type Output = Self; fn shl(self, rhs: Self) -> Self { self << rhs } }
 impl Shr<Self> for uint16 { type Output = Self; fn shr(self, rhs: Self) -> Self { self >> rhs } }
 impl Eq<Self> for uint16 { fn eq(*self, rhs: *Self) -> bool { *self == *rhs } }
-impl Increment for uint16 { fn increment(*self) { *self += 1; } }
+impl Increment for uint16 { fn increment(*mut self) { *self += 1; } }
 impl Default for uint16 { fn default() -> Self { 0 } }
 
 impl Copy for uint32 {}
@@ -767,7 +792,7 @@ impl BitXor<Self> for uint32 { type Output = Self; fn bit_xor(self, rhs: Self) -
 impl Shl<Self> for uint32 { type Output = Self; fn shl(self, rhs: Self) -> Self { self << rhs } }
 impl Shr<Self> for uint32 { type Output = Self; fn shr(self, rhs: Self) -> Self { self >> rhs } }
 impl Eq<Self> for uint32 { fn eq(*self, rhs: *Self) -> bool { *self == *rhs } }
-impl Increment for uint32 { fn increment(*self) { *self += 1; } }
+impl Increment for uint32 { fn increment(*mut self) { *self += 1; } }
 impl Default for uint32 { fn default() -> Self { 0 } }
 
 impl Copy for uint64 {}
@@ -785,7 +810,7 @@ impl BitXor<Self> for uint64 { type Output = Self; fn bit_xor(self, rhs: Self) -
 impl Shl<Self> for uint64 { type Output = Self; fn shl(self, rhs: Self) -> Self { self << rhs } }
 impl Shr<Self> for uint64 { type Output = Self; fn shr(self, rhs: Self) -> Self { self >> rhs } }
 impl Eq<Self> for uint64 { fn eq(*self, rhs: *Self) -> bool { *self == *rhs } }
-impl Increment for uint64 { fn increment(*self) { *self += 1; } }
+impl Increment for uint64 { fn increment(*mut self) { *self += 1; } }
 impl Default for uint64 { fn default() -> Self { 0 } }
 
 impl Copy for usize {}
@@ -803,7 +828,7 @@ impl BitXor<Self> for usize { type Output = Self; fn bit_xor(self, rhs: Self) ->
 impl Shl<Self> for usize { type Output = Self; fn shl(self, rhs: Self) -> Self { self << rhs } }
 impl Shr<Self> for usize { type Output = Self; fn shr(self, rhs: Self) -> Self { self >> rhs } }
 impl Eq<Self> for usize { fn eq(*self, rhs: *Self) -> bool { *self == *rhs } }
-impl Increment for usize { fn increment(*self) { *self += 1; } }
+impl Increment for usize { fn increment(*mut self) { *self += 1; } }
 impl Default for usize { fn default() -> Self { 0 } }
 
 
@@ -1001,7 +1026,7 @@ pub fn __format_init() -> fmt::Formatter {
     fmt::Formatter::new()
 }
 
-pub fn __format_expr<D: fmt::Display>(f: *fmt::Formatter, r: *Option<fmt::Error>, d: *D) {
+pub fn __format_expr<D: fmt::Display>(f: *mut fmt::Formatter, r: *mut Option<fmt::Error>, d: *D) {
     if r.is_none() {
         match d.fmt(f) {
             Ok(()) => (),
@@ -1010,7 +1035,7 @@ pub fn __format_expr<D: fmt::Display>(f: *fmt::Formatter, r: *Option<fmt::Error>
     }
 }
 
-pub fn __format_str(f: *fmt::Formatter, r: *Option<fmt::Error>, s: str) {
+pub fn __format_str(f: *mut fmt::Formatter, r: *mut Option<fmt::Error>, s: *str) {
     if r.is_none() {
         match s.fmt(f) {
             Ok(()) => (),

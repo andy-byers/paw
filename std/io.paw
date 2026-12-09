@@ -3,18 +3,16 @@
 // LICENSE.md. See AUTHORS.md for a list of contributor names.
 
 use mem;
-use ptr;
 use result;
 use slice;
 use string::String;
-use string_builder;
 
 pub trait Read {
-    fn read(*self, data: []char) -> Result<usize>;
+    fn read(*self, data: *mut [char]) -> Result<usize>;
 }
 
 pub trait Write {
-    fn write(*self, data: []char) -> Result<usize>;
+    fn write(*mut self, data: *[char]) -> Result<usize>;
 }
 
 
@@ -37,29 +35,42 @@ impl CString {
         Ok(CString{inner: String::from_chars("\0")?})
     }
 
-    pub fn from_string(s: String) -> mem::Result<Self> {
+    pub fn from_string(mut s: String) -> mem::Result<Self> {
         s.push('\0')?;
         Ok(CString{inner: s})
     }
 
-    pub fn from_chars<T: ToSlice<char>>(chars: T) -> mem::Result<Self> {
+    pub fn from_chars<T: ?Sized + AsSlice<char>>(chars: *T) -> mem::Result<Self> {
         Self::from_string(String::from_chars(chars)?)
     }
 
     pub fn len(*self) -> usize {
+        assert(!self.inner.is_empty());
         self.inner.len() - 1
     }
 }
 
-impl ToSlice<char> for CString {
-    fn to_slice(*self) -> []char {
+impl AsSlice<char> for CString {
+    fn as_slice(*self) -> *[char] {
         slice::from_raw_parts(self.as_ptr(), self.len())
+    }
+}
+
+impl AsSliceMut<char> for CString {
+    fn as_slice_mut(*mut self) -> *mut [char] {
+        slice::from_raw_parts_mut(self.as_ptr_mut(), self.len())
     }
 }
 
 impl AsPtr<char> for CString {
     fn as_ptr(*self) -> *char {
         self.inner.as_ptr()    
+    }
+}
+
+impl AsPtrMut<char> for CString {
+    fn as_ptr_mut(*mut self) -> *mut char {
+        self.inner.as_ptr_mut()    
     }
 }
 
@@ -81,7 +92,7 @@ impl Path {
         Ok(Self{path})
     }
 
-    pub fn from_chars<T: ToSlice<char>>(chars: T) -> mem::Result<Self> {
+    pub fn from_chars<T: ?Sized + AsSlice<char>>(chars: *T) -> mem::Result<Self> {
         Ok(Self::from_cstring(CString::from_chars(chars)?))
     }
 
@@ -96,9 +107,9 @@ impl AsPtr<char> for Path {
     }
 }
 
-impl ToSlice<char> for Path {
-    fn to_slice(*self) -> []char {
-        self.path.to_slice()
+impl AsSlice<char> for Path {
+    fn as_slice(*self) -> *[char] {
+        self.path.as_slice()
     }
 }
 
@@ -197,19 +208,19 @@ impl File {
 }
 
 impl Read for File {
-    fn read(*self, data: []char) -> Result<usize> {
+    fn read(*self, data: *mut [char]) -> Result<usize> {
         platform::read(self.fd, data)
     }
 }
 
 impl Write for File {
-    fn write(*self, data: []char) -> Result<usize> {
+    fn write(*mut self, data: *[char]) -> Result<usize> {
         platform::write(self.fd, data)
     }
 }
 
 impl Drop for File {
-    fn drop(*self) {
+    fn drop(*mut self) {
         // ignore error
         let _ = platform::close(self.fd);
     }
@@ -260,55 +271,61 @@ impl Copy for Error {}
 
 
 #[extern = "paw_io_stdin"] 
-pub fn stdin() -> *File;
+pub fn stdin() -> *mut File;
 
 #[extern = "paw_io_stdout"] 
-pub fn stdout() -> *File;
+pub fn stdout() -> *mut File;
 
 #[extern = "paw_io_stderr"] 
-pub fn stderr() -> *File;
+pub fn stderr() -> *mut File;
 
 
-pub fn print<T: ToSlice<char>>(message: T) {
-    stdout().write(message.to_slice()).unwrap();
+pub fn print<T: ?Sized + AsSlice<char>>(msg: *T) -> Result<()> {
+    stdout().write(msg.as_slice())?;
+    Ok(())
 }
 
-pub fn println<T: ToSlice<char>>(message: T) {
-    let b = string_builder::Builder::new();
-    b.append_slice(message.to_slice()).unwrap();
-    b.append_char('\n').unwrap();
-    print(b.string());
+pub fn println<T: ?Sized + AsSlice<char>>(msg: *T) -> Result<()> {
+    use string_builder::Builder;
+
+    let mut b = Builder::new();
+    b.append_slice(msg.as_slice())?;
+    b.append_char('\n')?;
+    print(&b.string());
+    Ok(())
 }
 
 
-fn skip_unchecked<T>(data: *[]T, amount: usize) {
+fn skip_unchecked<T>(data: *mut *[T], amount: usize) {
+    use ptr::add;
+
     *data = slice::from_raw_parts(
-        ptr::add(data.as_ptr(), amount as isize),
+        add(data.as_ptr(), amount as isize),
         data.len() - amount);
 }
 
-pub fn write_all<W: Write>(writer: *W, data: []char) -> Result<()> {
+pub fn write_all<W: Write>(writer: *mut W, mut data: *[char]) -> Result<()> {
     while data.len() > 0 {
         let n = writer.write(data)?;
-        skip_unchecked(&data, n);
+        skip_unchecked(&mut data, n);
     }
     Ok(())
 }
 
-pub fn read_exact<R: Read>(reader: *R, data: []char) -> Result<()> {
+pub fn read_exact<R: Read>(reader: *R, mut data: *mut [char]) -> Result<()> {
     while data.len() > 0 {
         let n = reader.read(data)?;
-        skip_unchecked(&data, n);
+        skip_unchecked(&mut data, n);
     }
     Ok(())
 }
 
 
-pub fn read_line<R: Read>(reader: *R, out: *String) -> Result<usize> {
-    let length = 0;
+pub fn read_line<R: Read>(reader: *R, out: *mut String) -> Result<usize> {
+    let mut length = 0;
     loop {
-        let c = ['\0'];
-        let n = reader.read(c.to_slice())?;
+        let mut c = ['\0'];
+        let n = reader.read(c.as_slice_mut())?;
         assert(n == 0 || n == 1);
         if n == 1 {
             out.push(c[0])?;
@@ -336,7 +353,7 @@ mod syscall {
     fn sync(fd: int32) -> int32;
 
     #[extern = "paw_syscall_read"]
-    fn read(fd: int32, data: *char, size: usize) -> isize;
+    fn read(fd: int32, data: *mut char, size: usize) -> isize;
 
     #[extern = "paw_syscall_write"]
     fn write(fd: int32, data: *char, size: usize) -> isize;
@@ -378,8 +395,8 @@ mod platform {
         }
     }
 
-    fn read(fd: Fd, data: []char) -> Result<usize> {
-        let size = syscall::read(fd, data.as_ptr(), data.len());
+    fn read(fd: Fd, data: *mut [char]) -> Result<usize> {
+        let size = syscall::read(fd, data.as_ptr_mut(), data.len());
         if size >= 0 {
             Ok(size as usize)
         } else {
@@ -387,7 +404,7 @@ mod platform {
         }
     }
 
-    fn write(fd: Fd, data: []char) -> Result<usize> {
+    fn write(fd: Fd, data: *[char]) -> Result<usize> {
         let size = syscall::write(fd, data.as_ptr(), data.len());
         if size >= 0 {
             Ok(size as usize)
@@ -398,11 +415,11 @@ mod platform {
 }
 
 #[extern = "paw_io_translate_open_flags"]
-fn translate_open_flags_(flags: int32, out: *int32) -> bool;
+fn translate_open_flags_(flags: int32, out: *mut int32) -> bool;
 
 fn translate_open_flags(flags: OpenFlags) -> Result<int32> {
-    let f = mem::MaybeUninit::new();
-    if translate_open_flags_(flags.bits, f.as_ptr()) {
+    let mut f = mem::MaybeUninit::new();
+    if translate_open_flags_(flags.bits, f.as_ptr_mut()) {
         Ok(f.assume_init())
     } else {
         Err(Error::InvalidArgument)

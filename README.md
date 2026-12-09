@@ -54,7 +54,7 @@ pub fn main() -> fmt::Result<()> {
 
     // Call the closure for each integer 1 to 100, exclusive.
     for i in 1..100 {
-        io::println(f"fizzbuzz(\{i}) = \{fizzbuzz(i)?}"?);
+        io::println(&f"fizzbuzz(\{i}) = \{fizzbuzz(i)?}"?);
     }
     Ok(())
 }
@@ -68,12 +68,12 @@ use list;
 use mem;
 
 fn example() -> Result<(), mem::OutOfMemory> {
-    let list = list::List::new();
+    let mut list = list::List::new();
 
     // add a single element to the end
     list.push(1)?;
 
-    let map = hashmap::HashMap::new();
+    let mut map = hashmap::HashMap::new();
 
     // add a few key-value pairs
     map.insert('a', "(A)")?;
@@ -156,7 +156,7 @@ use list::List;
 type PairSlice<T> = [](T, T);
 
 fn map2<X: Copy, Y>(f: fn(X, X) -> Y, xs: PairSlice<X>) -> List<Y> {
-    let ys = List::new();
+    let mut ys = List::new();
     // destructuring is supported in "for" loops and "let" declarations
     // note that "X: Copy" is required for the following line to compile
     for *(a, b) in xs {
@@ -176,12 +176,12 @@ pub fn main() {
 
     let data = map2(|x, y| x + y, data.to_slice());
 
-    let total = 0;
+    let mut total = 0;
     for value in data {
         total += value;
     }
 
-    io::println(f"total = \{total}".unwrap()); // total = 35
+    io::println(&f"total = \{total}".unwrap()); // total = 35
 }
 ```
 
@@ -221,19 +221,19 @@ pub fn main() {
     let outer = Outer{value: inner};
     let value = get(outer);
 
-    io::println(f"value = \{value}".unwrap()).unwrap(); // value = 123
+    io::println(&f"value = \{value}".unwrap()).unwrap(); // value = 123
 }
 ```
 
 ### Pointers
 ```paw
-pub fn increment(value: *uint64) {
+pub fn increment(value: *mut uint64) {
     *value += 1;
 }
 
 pub fn main() {
-    let value = 0;
-    increment(&value);
+    let mut value = 0;
+    increment(&mut value);
     assert(value == 1);
 }
 ```
@@ -265,14 +265,13 @@ A panic can also be caused by calling the `panic` builtin function.
 |1         |`= op=`                  |Assignment, operator assignment              |Right        |
 
 ## Roadmap
-+ [ ] add `mut` keyword
++ [x] add `mut` keyword
 + [x] associated types (needed especially for iterator ergonomics)
 + [x] minimal const generics (no type expressions involving const generics)
 + [x] reimplement capturing closures
 + [x] nested modules
 + [ ] package system
 + [ ] separate compilation (need to bundle object files + metadata into "pawlib" file and add ability to use "pawlib" file as package dependency)
-+ [ ] Implement higher RAII (Vale lang concept) to have compiler-enforced resource "closing" (may require per-field drop flags) using `SuppressDrop` trait or similar. May require supporting negative trait bounds and having `T: !SuppressDrop` be the default for generics.
 + [ ] `#[must_use]` or similar annotation on type declarations
 + [ ] allow linking in a custom "panic handler" for platforms where the default panic handler doesn't make sense (no OS to return back to, nowhere for error messages to go, etc.)
 + [ ] prevent duplicate methods across compatible inherent impl blocks

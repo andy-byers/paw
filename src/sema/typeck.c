@@ -4,8 +4,8 @@
 //
 // typeck.c: Implementation of the type checker.
 
+#include "coerce.h"
 #include "impl.h"
-#include "ir/instantiate.h"
 #include "solve.h"
 #include "resolver.h"
 #include "trait.h"
@@ -20,6 +20,7 @@
 #include "compiler/mem.h"
 #include "compiler/type_folder.h"
 #include "hir/hir.h"
+#include "ir/instantiate.h"
 #include "ir/type.h"
 
 #define STRING_LIT(T_, Str_) SCAN_STR((T_)->C, Str_)
@@ -121,9 +122,9 @@ static paw_Bool is_scalar(enum IrTypeKind kind)
     }
 }
 
-static IrType *new_ptr(struct TypeChecker *T, IrType *pointee)
+static IrType *new_ptr(struct TypeChecker *T, IrType *pointee, enum IrMutability mut)
 {
-    return ir_new_ptr(T->C, pointee);
+    return ir_new_ptr(T->C, pointee, mut);
 }
 
 static IrType *auto_deref_full(IrType *type)
@@ -166,6 +167,20 @@ static paw_Bool is_type_var(IrType *type)
 static paw_Bool is_builtin_type(struct TypeChecker *T, IrType *type)
 {
     return IS_BUILTIN_TYPE(pawP_type2code(T->C, type));
+}
+
+static void ensure_type_is_sized(struct TypeChecker *T, struct SourceSpan span, IrType *type)
+{
+    IrGenericArgs *args = IrGenericArgs_new(ALLOCATOR_OF(T->C));
+    IrGenericArgs_push(args, IrGenericArg_from_type(type));
+    DeclId const did = T->C->core_traits[CORE_TRAIT_SIZED];
+    IrTrait *sized = ir_new_trait(T->C, did, args);
+
+    ir_solver_add_impl_trait_obligation(T->C->S, type, sized,
+            (struct IrObligationCause){
+                .kind = IR_OBLIGATION_CAUSE_WF_CHECKING,
+                .span = span,
+            });
 }
 
 DEFINE_MAP(CopyablePats, P_ID_HASH, P_ID_EQUALS, NodeId, void *)
@@ -275,6 +290,29 @@ static struct IrSolverResult solve_pending_obligations(struct TypeChecker *T)
                     .cause = ir_print_obligation_cause(T->C, result.error.obligation.cause),
                     .span = result.error.obligation.cause.span);
     }
+    return result;
+}
+
+static IrType *coerce_to(struct TypeChecker *T, struct SourceSpan span, IrType *from, IrType *to)
+{
+    IrType *result = coerce_type_to(T->C, from, to);
+    if (result == NULL)
+        TYPECK_ERROR(T, IncompatibleTypes,
+                .lhs = ir_print_type_v2(T->C, from),
+                .rhs = ir_print_type_v2(T->C, to),
+                .span = span);
+    return result;
+}
+
+static IrType *coerce_common(struct TypeChecker *T, struct SourceSpan span, IrTypeList *types)
+{
+    IrType *result = coerce_types_common(T->C, types);
+    if (result == NULL)
+        // TODO: error message is likely misleading: need error info from coerce_types_common
+        TYPECK_ERROR(T, IncompatibleTypes,
+                .lhs = ir_print_type_v2(T->C, types->data[0]),
+                .rhs = ir_print_type_v2(T->C, types->data[1]),
+                .span = span);
     return result;
 }
 
@@ -540,12 +578,10 @@ static IrType *normalize_fixup(struct IrTypeFolder *F, IrType *type)
     return normalize_projections(F->C->U, type);
 }
 
-static struct HirTypeFolder create_normalizer(struct TypeChecker *T)
+static void init_normalizer(struct HirTypeFolder *F, struct TypeChecker *T)
 {
-    struct HirTypeFolder F;
-    hir_type_folder_init(&F, T->hir, T);
-    F.F.FoldType = normalize_fixup;
-    return F;
+    hir_type_folder_init(F, T->hir, T);
+    F->F.FoldType = normalize_fixup;
 }
 
 static void check_fn_item(struct TypeChecker *T, struct HirFnDecl *d)
@@ -574,9 +610,11 @@ static void check_fn_item(struct TypeChecker *T, struct HirFnDecl *d)
 
     IrType *result = check_operand(T, d->body);
     bs.result = UNIFY_TYPES(T, d->span, result, bs.result);
-    UNIFY_TYPES(T, d->span, bs.result, ret);
+    UNIFY_TYPES(T, d->span, ret,
+            coerce_to(T, d->span, bs.result, ret));
 
-    struct HirTypeFolder F = create_normalizer(T);
+    struct HirTypeFolder F;
+    init_normalizer(&F, T);
     hir_fold_decl_type(&F, HIR_CAST_DECL(d));
 
     {
@@ -720,9 +758,9 @@ static void unify_segment_types(struct TypeChecker *T, struct HirSegment segment
 // Search for a method with the given `name` and `call_args` on receiver type `self`
 // The `trait` argument can be used to restrict the search to implementations of a certain trait.
 // Note that `call_args` is only used inside this function and can be allocated to a local pool.
-static IrType *lookup_method(struct Compiler *C, IrType *self, IrTrait *trait, Str const *name, IrTypeList *call_args, struct SourceSpan span)
+static IrType *lookup_method(struct Compiler *C, IrType *self, IrTrait *trait, Str const *name, IrTypeList *call_args, struct IrAdjustments *ads, struct SourceSpan span)
 {
-    struct Instantiation *method = pawP_find_method(C, self, trait, name, call_args,
+    struct Instantiation *method = pawP_find_method(C, self, trait, name, call_args, ads,
             (struct IrObligationCause){
                 .kind = IR_OBLIGATION_CAUSE_ASSOC_ITEM_LOOKUP,
                 .assoc_item_lookup.self = self,
@@ -843,9 +881,13 @@ static IrType *lower_value_path(struct TypeChecker *T, struct HirPath path)
                 assoc = pawP_instantiate_assoc(T->C,
                         base, GET_TYPE(T, last.target.id)).inst;
             } else {
+                // TODO: prevent associated fns from being named but not called
+
                 // The value must be an associated function called on an ADT. Such values
                 // cannot be found during name resolution (type information is required).
-                assoc = lookup_method(T->C, base, NULL, last.ident.name, NULL, last.span);
+                // Disable adjustments since this functions is not being called using method
+                // call syntax.
+                assoc = lookup_method(T->C, base, NULL, last.ident.name, NULL, NULL, last.span);
                 if (assoc == NULL)
                     TYPECK_ERROR(T, UnknownAssociatedItem,
                             .type = ir_print_type_v2(T->C, base),
@@ -898,7 +940,8 @@ static IrType *check_ascription_expr(struct TypeChecker *T, struct HirAscription
 {
     IrType *type = check_operand(T, e->expr);
     IrType *tag = check_type(T, e->type, e->type->hdr.span);
-    return UNIFY_TYPES(T, e->span, type, tag);
+    return UNIFY_TYPES(T, e->span, tag,
+            coerce_to(T, e->span, type, tag));
 }
 
 static IrType *check_logical_expr(struct TypeChecker *T, struct HirLogicalExpr *e)
@@ -910,15 +953,15 @@ static IrType *check_logical_expr(struct TypeChecker *T, struct HirLogicalExpr *
 
 static paw_Bool is_option_t(struct TypeChecker *T, IrType *type)
 {
-    return IrIsAdt(type) && IR_TYPE_DID(type).value == T->C->builtins[BUILTIN_OPTION].did.value;
+    return IrIsAdt(type) && P_ID_EQUALS(IR_TYPE_DID(type), T->C->builtins[BUILTIN_OPTION].did);
 }
 
 static paw_Bool is_result_t(struct TypeChecker *T, IrType *type)
 {
-    return IrIsAdt(type) && IR_TYPE_DID(type).value == T->C->builtins[BUILTIN_RESULT].did.value;
+    return IrIsAdt(type) && P_ID_EQUALS(IR_TYPE_DID(type), T->C->builtins[BUILTIN_RESULT].did);
 }
 
-static IrType *find_core_trait_method(struct TypeChecker *T, char const *name, IrType *self, IrTrait *trait, IrTypeList *call_args, struct SourceSpan span)
+static IrType *find_core_trait_method(struct TypeChecker *T, char const *name, IrType *self, IrTrait *trait, IrTypeList *call_args, struct IrAdjustments *ads, struct SourceSpan span)
 {
     Str const *method_name = STRING_LIT(T, name);
     struct IrObligationCause const cause = (struct IrObligationCause){
@@ -928,10 +971,7 @@ static IrType *find_core_trait_method(struct TypeChecker *T, char const *name, I
         .span = span,
     };
 
-    ir_solver_add_impl_trait_obligation(T->C->S, self, trait, cause);
-    solve_pending_obligations(T);
-
-    return lookup_method(T->C, self, trait, method_name, call_args, span);
+    return lookup_method(T->C, self, trait, method_name, call_args, ads, span);
 }
 
 static struct UnpackedResult {
@@ -976,9 +1016,12 @@ static IrType *check_try_expr(struct TypeChecker *T, struct HirTryExpr *e)
 {
     IrType *type = check_operand(T, e->target);
 
-    paw_assert(T->rs->prev != NULL);
-    IrType *arg = instantiate(T, type, NULL, e->span);
-    UNIFY_TYPES(T, NODE_SPAN(e->target), arg, T->rs->prev);
+    {
+        paw_assert(T->rs->prev != NULL);
+        IrType *arg = instantiate(T, type, NULL, e->span);
+        UNIFY_TYPES(T, e->span, T->rs->prev,
+                coerce_to(T, e->span, arg, T->rs->prev));
+    }
 
     if (is_result_t(T, type)) {
         // given that the target of the try expression has type `Result<T, E>` and the
@@ -1013,12 +1056,14 @@ static IrType *check_try_expr(struct TypeChecker *T, struct HirTryExpr *e)
             IrTypeList *call_args = IrTypeList_new(ALLOCATOR_OF(T));
             IrTypeList_push(call_args, r.error);
 
-            method = find_core_trait_method(T, method_name->text, r2.error, trait, call_args, e->span);
+            struct IrAdjustments ads = {0};
+            method = find_core_trait_method(T, method_name->text, r2.error, trait, call_args, &ads, e->span);
             if (method == NULL)
                 TYPECK_ERROR(T, UnknownMethod,
                         .type = ir_print_type_v2(T->C, r2.error),
                         .method = method_name,
                         .span = e->span);
+            ir_set_adjustments(T->C, e->target->hdr.id, ads);
         }
 
         DeferredMethodSelections_push(T->defer_methods,
@@ -1047,6 +1092,80 @@ static enum IrTypeKind kind_of_type(IrType *type)
             kIrInfer;
     }
     return IR_KINDOF(type);
+}
+
+static paw_Bool is_mut_symbol(struct TypeChecker *T, struct HirPath path)
+{
+    if (path.kind == HIR_PATH_LOCAL) {
+        struct HirSegment const s = HirSegments_first(path.segments);
+        struct ResolvedSegment const *res = SegmentTable_get(T->C->segtab, s.id);
+        if (res->var.is_param) {
+            struct HirParamDecl const *d = hir_get_node(T->hir, s.target.id);
+            return d->mut == HIR_MUTABLE;
+        } else {
+            struct HirBindingPat const *p = hir_get_node(T->hir, s.target.id);
+            return p->mut == HIR_MUTABLE;
+        }
+    }
+
+    if (path.kind == HIR_PATH_UPVALUE) {
+        struct HirSegment const segment = HirSegments_first(path.segments);
+        struct UpvalueInfo const upvalue = UpvalueList_get(T->fs->upvalues, segment.target.index);
+        (void)upvalue;
+        return PAW_FALSE;
+    }
+
+    return PAW_FALSE;
+}
+
+static paw_Bool can_write_through_ptr(struct TypeChecker *T, IrType *type)
+{
+    do {
+        struct IrPtr const *p = IrGetPtr(type);
+        if (p->mut == IR_IMMUTABLE)
+            return PAW_FALSE;
+        type = p->pointee;
+    } while (IrIsPtr(type));
+
+    return PAW_TRUE;
+}
+
+static struct HirExpr *target_of_accessor(struct HirExpr *expr)
+{
+    return HirIsSelector(expr)
+        ? HirGetSelector(expr)->target
+        : HirGetIndex(expr)->target;
+}
+
+static void validate_mut_addrof_target(struct TypeChecker *T, struct HirExpr *target)
+{
+    if (HirIsSelector(target) || HirIsIndex(target)) {
+        struct HirExpr *inner_target = target_of_accessor(target);
+        IrType *inner_type = GET_NODE_TYPE(T->C, inner_target);
+        if (!IrIsPtr(inner_type)) {
+            // 'inner_target' might be a variable or by-value parameter. Make sure
+            // the binding is mutable.
+            validate_mut_addrof_target(T, inner_target);
+        } else if (!can_write_through_ptr(T, inner_type)) {
+            TYPECK_ERROR(T, MutablePointerFromImmutablePointer,
+                    .type = ir_print_type_v2(T->C, inner_type),
+                    .span = NODE_SPAN(inner_target));
+        }
+    } else if (HirIsPathExpr(target)) {
+        struct HirPathExpr const *e = HirGetPathExpr(target);
+        if (!is_mut_symbol(T, e->path))
+            TYPECK_ERROR(T, MutablePointerFromImmutableVariable,
+                    .var = hir_print_path(T->C, e->path),
+                    .span = e->span);
+    }
+}
+
+static IrType *check_addrof_expr(struct TypeChecker *T, struct HirAddrOfExpr *e)
+{
+    IrType *pointee = check_operandx(T, e->target);
+    if (e->mut == HIR_MUTABLE)
+        validate_mut_addrof_target(T, e->target);
+    return new_ptr(T, pointee, (enum IrMutability)e->mut);
 }
 
 static enum CoreTrait trait_for_unary_op(enum UnaryOp op)
@@ -1179,7 +1298,10 @@ static IrType *find_unop_method(struct TypeChecker *T, IrType *type, enum UnaryO
     IrTypeList_push(call_args, type);
 
     *trait_out = ir_new_trait(T->C, did, args);
-    return find_core_trait_method(T, unop_method_name(op), type, *trait_out, call_args, span);
+
+    struct IrAdjustments ads = {0};
+    return find_core_trait_method(T, unop_method_name(op),
+            type, *trait_out, call_args, &ads, span);
 }
 
 static IrType *find_binop_method(struct TypeChecker *T, IrType *lhs, IrType *rhs, paw_Bool call_by_ref, enum BinaryOp op, struct SourceSpan span, IrTrait **trait_out)
@@ -1189,8 +1311,8 @@ static IrType *find_binop_method(struct TypeChecker *T, IrType *lhs, IrType *rhs
     if (call_by_ref) {
         raw_lhs = auto_deref_full(lhs);
         raw_rhs = auto_deref_full(rhs);
-        lhs = new_ptr(T, raw_lhs);
-        rhs = new_ptr(T, raw_rhs);
+        lhs = new_ptr(T, raw_lhs, IR_IMMUTABLE);
+        rhs = new_ptr(T, raw_rhs, IR_IMMUTABLE);
     }
 
     enum CoreTrait const core_trait = trait_for_binary_op(op);
@@ -1206,8 +1328,10 @@ static IrType *find_binop_method(struct TypeChecker *T, IrType *lhs, IrType *rhs
     IrTypeList_push(call_args, rhs);
 
     *trait_out = ir_new_trait(T->C, did, args);
+
+    struct IrAdjustments ads = {0};
     return find_core_trait_method(T, binop_method_name(op),
-            raw_lhs, *trait_out, call_args, span);
+            raw_lhs, *trait_out, call_args, &ads, span);
 }
 
 static paw_Bool is_bool_unop(enum UnaryOp op)
@@ -1220,7 +1344,7 @@ static paw_Bool is_bool_unop(enum UnaryOp op)
     }
 }
 
-static IrType *check_unop_expr(struct TypeChecker *T, struct HirUnOpExpr *e)
+static IrType *check_unop_expr(struct TypeChecker *T, struct HirUnOpExpr const *e)
 {
     static uint8_t const VALID_OPS[][IR_NUM_TYPE_KINDS] = {
         //     type     = {0, b, c, i, f}
@@ -1240,12 +1364,14 @@ static IrType *check_unop_expr(struct TypeChecker *T, struct HirUnOpExpr *e)
     IrType *type = check_operandx(T, e->target);
     if (IrIsNever(type)) return type;
 
-    if (e->op == UNARY_ADDROF)
-        return new_ptr(T, type);
-
     ensure_valid_rvalue(T, e->target);
-    if (e->op == UNARY_DEREF && IrIsPtr(type))
-        return ir_deref(type);
+    if (e->op == UNARY_DEREF && IrIsPtr(type)) {
+        IrType *pointee = ir_deref(type);
+        if (ir_is_dynsized_type(T->C, pointee))
+            pawErr_generic_error(ENV(T), T->pm->name, e->span,
+                    "cannot dereference (pointed-to type has dynamic size)");
+        return pointee;
+    }
 
     if (is_type_var(type)) {
         Str const *op_name = STRING_LIT(T, unop_method_name(e->op));
@@ -1326,23 +1452,23 @@ static paw_Bool is_bool_binop(enum BinaryOp op)
 static IrType *check_binary_op(struct TypeChecker *T, struct SourceSpan span, enum BinaryOp op, IrType *lhs, IrType *rhs)
 {
     static uint8_t const VALID_OPS[][IR_NUM_TYPE_KINDS] = {
-        //     type     = {0, b, c, i, f, s}
-        [BINARY_EQ]     = {0, 1, 1, 1, 1, 1},
-        [BINARY_NE]     = {0, 1, 1, 1, 1, 1},
-        [BINARY_LT]     = {0, 0, 1, 1, 1, 1},
-        [BINARY_LE]     = {0, 0, 1, 1, 1, 1},
-        [BINARY_GT]     = {0, 0, 1, 1, 1, 1},
-        [BINARY_GE]     = {0, 0, 1, 1, 1, 1},
-        [BINARY_ADD]    = {0, 0, 0, 1, 1, 0},
-        [BINARY_SUB]    = {0, 0, 0, 1, 1, 0},
-        [BINARY_MUL]    = {0, 0, 0, 1, 1, 0},
-        [BINARY_DIV]    = {0, 0, 0, 1, 1, 0},
-        [BINARY_MOD]    = {0, 0, 0, 1, 1, 0},
-        [BINARY_BITXOR] = {0, 0, 0, 1, 0, 0},
-        [BINARY_BITAND] = {0, 0, 0, 1, 0, 0},
-        [BINARY_BITOR]  = {0, 0, 0, 1, 0, 0},
-        [BINARY_SHL]    = {0, 0, 0, 1, 0, 0},
-        [BINARY_SHR]    = {0, 0, 0, 1, 0, 0},
+        //     type     = {0, b, c, i, f}
+        [BINARY_EQ]     = {0, 1, 1, 1, 1},
+        [BINARY_NE]     = {0, 1, 1, 1, 1},
+        [BINARY_LT]     = {0, 0, 1, 1, 1},
+        [BINARY_LE]     = {0, 0, 1, 1, 1},
+        [BINARY_GT]     = {0, 0, 1, 1, 1},
+        [BINARY_GE]     = {0, 0, 1, 1, 1},
+        [BINARY_ADD]    = {0, 0, 0, 1, 1},
+        [BINARY_SUB]    = {0, 0, 0, 1, 1},
+        [BINARY_MUL]    = {0, 0, 0, 1, 1},
+        [BINARY_DIV]    = {0, 0, 0, 1, 1},
+        [BINARY_MOD]    = {0, 0, 0, 1, 1},
+        [BINARY_BITXOR] = {0, 0, 0, 1, 0},
+        [BINARY_BITAND] = {0, 0, 0, 1, 0},
+        [BINARY_BITOR]  = {0, 0, 0, 1, 0},
+        [BINARY_SHL]    = {0, 0, 0, 1, 0},
+        [BINARY_SHR]    = {0, 0, 0, 1, 0},
     };
 
     static char const *BINOP_REPR[] = {
@@ -1422,9 +1548,10 @@ static IrType *check_binop_expr(struct TypeChecker *T, struct HirBinOpExpr *e)
         return result;
     }
 
-    if (!is_builtin_type(T, lhs)
-            && !is_int_var(lhs)
-            && !is_float_var(lhs)) {
+    IrType *raw_lhs = auto_deref_full(lhs);
+    if (!is_scalar(IR_KINDOF(raw_lhs))
+            && !is_int_var(raw_lhs)
+            && !is_float_var(raw_lhs)) {
         // search for implementations of traits from `std::ops` for user-defined types
         IrTrait *trait;
         IrType *result = NULL;
@@ -1458,24 +1585,69 @@ static IrType *check_binop_expr(struct TypeChecker *T, struct HirBinOpExpr *e)
             case BINARY_AS:
                 TYPECK_ERROR(T, Unsupported, e->span);
         }
-        if (method == NULL)
-            TYPECK_ERROR(T, UnknownMethod,
-                    .type = ir_print_type_v2(T->C, lhs),
-                    .method = STRING_LIT(T, binop_method_name(e->op)),
-                    .span = e->span);
-
-        DeferredMethodSelections_push(T->defer_methods,
-                (struct DeferredMethodSelection){
-                    .id = e->id,
-                    .trait = trait,
-                    .method = method,
-                });
-        return result != NULL ? result
-            : ir_fn_result(T->C, method);
+        if (method != NULL) {
+            DeferredMethodSelections_push(T->defer_methods,
+                    (struct DeferredMethodSelection){
+                        .id = e->id,
+                        .trait = trait,
+                        .method = method,
+                    });
+            return result != NULL ? result
+                : ir_fn_result(T->C, method);
+        }
     }
 
     return check_binary_op(T, e->span, e->op, lhs, rhs);
 
+}
+
+static IrType *find_index_mut_fn(struct TypeChecker *T, struct HirExpr *target, IrType *index, struct SourceSpan span, IrTrait **trait_out);
+
+static void convert_mutable_index_op(struct TypeChecker *T, struct HirIndex *e)
+{
+    // TODO: use a map keyed on NodeId instead of a vec to avoid linear search
+    LIST_XFOREACH (T->defer_methods, struct DeferredMethodSelection, p) {
+        if (P_ID_EQUALS(p->id, e->id)) {
+            struct HirIndex const *e = HirGetIndex(hir_get_node(T->hir, p->id));
+            IrType *index = GET_NODE_TYPE(T->C, e->index);
+            IrTrait *trait;
+
+            p->method = find_index_mut_fn(T, e->target, index, e->span, &trait);
+            if (p->method == NULL)
+                pawErr_generic_error(ENV(T), T->pm->name, e->span,
+                        "type cannot be indexed mutably");
+        }
+    }
+}
+
+static void validate_assignment_target(struct TypeChecker *T, struct HirExpr *target_expr)
+{
+    if (HirIsSelector(target_expr) || HirIsIndex(target_expr)) {
+        struct HirExpr *inner_target = target_of_accessor(target_expr);
+        IrType *inner_type = GET_NODE_TYPE(T->C, inner_target);
+        if (!IrIsPtr(inner_type)) {
+            // 'inner_target' might be a variable or by-value parameter. Make sure
+            // the binding is mutable.
+            validate_assignment_target(T, inner_target);
+        } else if (!can_write_through_ptr(T, inner_type)) {
+            TYPECK_ERROR(T, ImmutablePointerWrite,
+                    .type = ir_print_type_v2(T->C, inner_type),
+                    .span = NODE_SPAN(inner_target));
+        }
+    } else if (HirIsPathExpr(target_expr)) {
+        struct HirPathExpr const *e = HirGetPathExpr(target_expr);
+        if (!is_mut_symbol(T, e->path))
+            TYPECK_ERROR(T, ImmutableVariableWrite,
+                    .var = hir_print_path(T->C, e->path),
+                    .span = e->span);
+    } else if (HIR_IS_UNOP(target_expr, UNARY_DEREF)) {
+        struct HirUnOpExpr const *e = HirGetUnOpExpr(target_expr);
+        IrType *ptr_type = GET_NODE_TYPE(T->C, e->target);
+        if (IrGetPtr(ptr_type)->mut != IR_MUTABLE)
+            TYPECK_ERROR(T, ImmutablePointerWrite,
+                    .type = ir_print_type_v2(T->C, ptr_type),
+                    .span = NODE_SPAN(e->target));
+    }
 }
 
 static IrType *check_assign_expr(struct TypeChecker *T, struct HirAssignExpr *e)
@@ -1483,6 +1655,8 @@ static IrType *check_assign_expr(struct TypeChecker *T, struct HirAssignExpr *e)
     IrType *lhs = check_lvalue(T, e->lhs);
     IrType *rhs = check_operand(T, e->rhs);
     UNIFY_TYPES(T, e->span, lhs, rhs);
+
+    validate_assignment_target(T, e->lhs);
     return builtin_type(T, BUILTIN_UNIT);
 }
 
@@ -1491,6 +1665,8 @@ static IrType *check_op_assign_expr(struct TypeChecker *T, struct HirOpAssignExp
     IrType *lhs = check_lvalue(T, e->lhs);
     IrType *rhs = check_operand(T, e->rhs);
     check_binary_op(T, e->span, e->op, lhs, rhs);
+
+    validate_assignment_target(T, e->lhs);
     return builtin_type(T, BUILTIN_UNIT);
 }
 
@@ -1588,7 +1764,8 @@ static IrType *check_closure_expr(struct TypeChecker *T, struct HirClosureExpr *
     rs.prev = ret;
 
     IrType *result = check_operand(T, e->expr);
-    bs.result = UNIFY_TYPES(T, NODE_SPAN(e->expr), bs.result, result);
+    bs.result = UNIFY_TYPES(T, NODE_SPAN(e->expr), bs.result,
+            coerce_to(T, NODE_SPAN(e->expr), result, bs.result));
     if (!IrIsNever(bs.result))
         UNIFY_TYPES(T, NODE_SPAN(e->expr), bs.result, ret);
     LIST_XFOREACH (params, IrType *, p)
@@ -1646,9 +1823,8 @@ static IrType *check_projection_expr(struct TypeChecker *T, struct HirProjection
     IrGenericArgs_insert(args, 0, IrGenericArg_from_type(type));
     IrTrait *trait = ir_new_trait(T->C, trait_decl->hdr.did, args);
 
-    // TODO
     IrTypeList *call_args = CallArgList_last(T->call_args);
-    IrType *method = lookup_method(T->C, type, trait, e->name, call_args, e->span);
+    IrType *method = lookup_method(T->C, type, trait, e->name, call_args, NULL, e->span);
     if (method == NULL)
         TYPECK_ERROR(T, UnknownMethod,
                 .type = ir_print_type_v2(T->C, type),
@@ -1718,10 +1894,13 @@ static void CheckLetStmt(struct TypeChecker *T, struct HirLetStmt *s)
     leave_match_ctx(T);
     leave_block(T);
 
+    rhs = coerce_to(T, s->span, rhs, tag);
+
     UNIFY_TYPES(T, s->span, lhs, tag);
     UNIFY_TYPES(T, s->span, tag, rhs);
     UNIFY_TYPES(T, s->span, rhs, bs.result);
 
+    ensure_type_is_sized(T, s->span, rhs);
     ir_set_type(T->C, s->id, rhs);
 }
 
@@ -1742,12 +1921,9 @@ static void const_check_expr(struct HirVisitor *V, struct HirExpr *expr)
         case kHirLoopExpr:
             name = "loop";
             break;
-        case kHirUnOpExpr:
-            if (HirGetUnOpExpr(expr)->op == UNARY_ADDROF) {
-                name = "address of";
-                break;
-            }
-            return;
+        case kHirAddrOfExpr:
+            name = "address of";
+            break;
         case kHirCallExpr: {
             struct HirCallExpr const *e = HirGetCallExpr(expr);
             IrType *type = GET_NODE_TYPE(T->C, e->target);
@@ -1914,7 +2090,78 @@ static IrType *select_field(struct TypeChecker *T, IrType *target, struct HirSel
     return result;
 }
 
-static IrType *check_call_target(struct TypeChecker *T, struct HirExpr *target, IrTypeList *raw_args, int *pparam_offset, paw_Bool *punify_args)
+IrGenericArgs *clone_args(struct TypeChecker *T, IrGenericArgs const *args)
+{
+    IrGenericArgs *clone = IrGenericArgs_new(args->a);
+    IrGenericArgs_reserve(clone, IrGenericArgs_len(args));
+    LIST_XFOREACH (args, IrGenericArg const, a)
+        IrGenericArgs_push(clone, *a);
+    return clone;
+}
+
+static IrType *find_method_and_adjust_self(struct TypeChecker *T, Str const *name, struct HirExpr *self_expr, IrTrait *trait_inout, IrTypeList *call_args, struct SourceSpan span)
+{
+#define LOOKUP(T_, Self_) lookup_method((T_)->C, Self_, trait, \
+        name, call_args, &ads, span)
+
+    IrType *self = GET_NODE_TYPE(T->C, self_expr);
+
+    struct IrAdjustments const REF_ADJUSTMENTS[] = {
+        {.has_ref = PAW_FALSE},
+        {.has_ref = PAW_TRUE, .ref_mut = IR_IMMUTABLE},
+        {.has_ref = PAW_TRUE, .ref_mut = IR_MUTABLE},
+    };
+
+    IrType *method;
+    IrTrait *trait;
+    int num_derefs = 0;
+    struct IrAdjustments ads;
+    IrTypeList *chain = ir_deref_chain(T->C, self);
+    LIST_XFOREACH (chain, IrType *const, p) {
+        for (size_t i = 0; i < PAW_COUNTOF(REF_ADJUSTMENTS); ++i) {
+            ads = REF_ADJUSTMENTS[i];
+            ads.num_derefs = num_derefs;
+            IrType *recv = !ads.has_ref ? *p
+                : new_ptr(T, *p, ads.ref_mut);
+
+            trait = trait_inout;
+            if (trait != NULL) {
+                IrGenericArgs *args = clone_args(T, trait->args);
+                IrGenericArgs_set(args, 0, IrGenericArg_from_type(recv));
+                trait = ir_new_trait(T->C, trait->did, args);
+            }
+            IrTypeList_set(call_args, 0, recv);
+
+            method = lookup_method(T->C, recv, trait, name, call_args, &ads, span);
+            if (method != NULL) goto found_method;
+        }
+        ++num_derefs;
+    }
+
+    return NULL;
+
+found_method:
+    if (ads.has_ref && ads.ref_mut == IR_MUTABLE) {
+        if (ads.num_derefs > 0) {
+            // receiver is behind pointer: ensure that the innermost level of
+            // indirection is 'mut'
+            if (!can_write_through_ptr(T, self))
+                TYPECK_ERROR(T, ImmutablePointerWrite,
+                        .type = ir_print_type_v2(T->C, self),
+                        .span = NODE_SPAN(self_expr));
+        } else {
+            // receiver is a value: ensure that the binding is 'mut'
+            validate_mut_addrof_target(T, self_expr);
+        }
+    }
+    ir_set_adjustments(T->C, self_expr->hdr.id, ads);
+    if (trait_inout != NULL) *trait_inout = *trait;
+    return method;
+
+#undef LOOKUP
+}
+
+static IrType *check_call_target(struct TypeChecker *T, struct HirExpr *target, IrTypeList *raw_args, int *pparam_offset)
 {
     *pparam_offset = 0;
     if (!HirIsSelector(target))
@@ -1922,31 +2169,33 @@ static IrType *check_call_target(struct TypeChecker *T, struct HirExpr *target, 
         return check_expr(T, target);
 
     struct HirSelector *select = HirGetSelector(target);
-    IrType *base = check_operandx(T, select->target);
-    IrType *self = auto_deref_full(base);
+    IrType *self = check_operandx(T, select->target);
+    IrType *raw_self = auto_deref_full(self);
 
     IrType *method = NULL;
     if (!select->is_index) {
         IrTypeList *call_args = IrTypeList_new(ALLOCATOR_OF(T));
         IrTypeList_reserve(call_args, 1 + raw_args->count);
-        IrTypeList_push(call_args, NULL);
+        IrTypeList_push(call_args, NULL); // space for receiver
         LIST_XFOREACH (raw_args, IrType *const, p)
             IrTypeList_push(call_args, *p);
 
-        IrTypeList *chain = ir_autoptr_chain(T->C, base);
-        LIST_XFOREACH (chain, IrType *const, p) {
-            IrTypeList_set(call_args, 0, *p); // set receiver
-            method = lookup_method(T->C, *p, NULL, select->ident.name, call_args, select->span);
-            if (method != NULL) break;
-        }
+        method = find_method_and_adjust_self(T, select->ident.name,
+                select->target, NULL, call_args, select->span);
     }
 
     if (method == NULL)
-        return select_field(T, self, select);
+        return select_field(T, raw_self, select);
 
-    struct IrFnPtr *fn = IrGetFnPtr(IR_SIGNATURE_FN(T->C, method));
-    if (!IrIsPtr(IrTypeList_first(fn->params)))
+    struct IrFnPtr const *fn = IrGetFnPtr(IR_SIGNATURE_FN(T->C, method));
+    IrType *receiver = IrTypeList_first(fn->params);
+    if (IrIsPtr(receiver)) {
+        struct IrPtr const *r = IrGetPtr(receiver);
+        if (r->mut == IR_MUTABLE && HirIsIndex(select->target))
+            convert_mutable_index_op(T, HirGetIndex(select->target));
+    } else {
         ensure_valid_rvalue(T, select->target);
+    }
 
     struct HirDecl *fn_decl = get_decl(T, IR_TYPE_DID(method));
     if (HirGetFnDecl(fn_decl)->is_assoc)
@@ -1954,7 +2203,7 @@ static IrType *check_call_target(struct TypeChecker *T, struct HirExpr *target, 
                 .name = HirGetFnDecl(fn_decl)->ident.name,
                 .span = NODE_SPAN(target));
 
-    ensure_accessible_field(T, fn_decl, self, NODE_SPAN(target));
+    ensure_accessible_field(T, fn_decl, raw_self, NODE_SPAN(target));
     *pparam_offset = 1;
     return NORMALIZE_TYPE(T, method);
 }
@@ -1969,9 +2218,8 @@ static IrType *check_call_expr(struct TypeChecker *T, struct HirCallExpr *e)
         IrTypeList_push(call_args, arg);
     }
 
-    paw_Bool unify_args = PAW_TRUE;
     int param_offset; // offset of first non-receiver parameter
-    IrType *target = check_call_target(T, e->target, call_args, &param_offset, &unify_args);
+    IrType *target = check_call_target(T, e->target, call_args, &param_offset);
     if (!IR_IS_FUNC_TYPE(target))
         TYPECK_ERROR(T, NotCallable,
                 .type = ir_print_type_v2(T->C, target),
@@ -1991,12 +2239,14 @@ static IrType *check_call_expr(struct TypeChecker *T, struct HirCallExpr *e)
                 .type = ir_print_type_v2(T->C, fn->result),
                 .span = NODE_SPAN(e->target));
 
-    if (unify_args) {
+    {
         int index;
-        IrType *const *parg;
-        LIST_ENUMERATE (call_args, index, parg) {
+        struct HirExpr *const *argp;
+        LIST_ENUMERATE (e->args, index, argp) {
             IrType *param = IrTypeList_get(fn->params, index + param_offset);
-            UNIFY_TYPES(T, NODE_SPAN(e->args->data[index]), param, *parg);
+            IrType *arg = IrTypeList_get(call_args, index);
+            arg = coerce_to(T, NODE_SPAN(*argp), arg, param);
+            UNIFY_TYPES(T, NODE_SPAN(*argp), arg, param);
         }
     }
 
@@ -2158,7 +2408,9 @@ static IrType *check_composite_lit(struct TypeChecker *T, struct HirCompositeLit
                     .span = span);
 
         struct HirExpr *item = HirExprList_get(order, *pindex);
-        UNIFY_TYPES(T, item->hdr.span, *ptype, check_operand(T, item));
+        IrType *operand = check_operand(T, item);
+        UNIFY_TYPES(T, item->hdr.span, *ptype,
+                coerce_to(T, NODE_SPAN(item), operand, *ptype));
         HirExprList_set(items, index, item);
         FieldMap_remove(map, field->ident);
         HirGetFieldExpr(item)->fid = index++;
@@ -2222,7 +2474,8 @@ static IrType *check_literal_expr(struct TypeChecker *T, struct HirLiteralExpr *
                     return create_type_var(T->U, IR_INFER_FLOAT, e->span);
             }
         case HIR_LIT_STR:
-            return ir_new_string(T->C);
+            // string literals have type '*str'
+            return new_ptr(T, ir_new_string(T->C), IR_IMMUTABLE);
         case HIR_LIT_TUPLE:
             return check_tuple_lit(T, &e->tuple);
         case HIR_LIT_COMPOSITE:
@@ -2252,56 +2505,58 @@ static IrType *check_loop_expr(struct TypeChecker *T, struct HirLoopExpr *e)
         : ir_new_never(T->C);
 }
 
-static IrType *check_array_index(struct TypeChecker *T, IrType *array, IrType *index)
-{
-    UNIFY_TYPES(T, TODO, index, ir_new_int(T->C, IR_USIZE));
-    return IrGetArray(array)->type;
-}
-
-static IrType *find_index_fn(struct TypeChecker *T, IrType *target, IrType *index, struct SourceSpan span, struct IrTrait **trait_out)
+static IrType *find_index_mut_fn(struct TypeChecker *T, struct HirExpr *target, IrType *index, struct SourceSpan span, IrTrait **trait_out)
 {
     IrGenericArgs *args = IrGenericArgs_new(ALLOCATOR_OF(T->C));
-    DeclId const did = T->C->core_traits[CORE_TRAIT_INDEX];
+    DeclId const did = T->C->core_traits[CORE_TRAIT_INDEX_MUT];
     IrGenericArgs_reserve(args, 3);
-    IrGenericArgs_push(args, IrGenericArg_from_type(target));
+    IrGenericArgs_push(args, IrGenericArg_from_type(NULL));
     IrGenericArgs_push(args, IrGenericArg_from_type(index));
 
     IrTypeList *call_args = IrTypeList_new(ALLOCATOR_OF(T));
-    IrTypeList_push(call_args, new_ptr(T, target));
+    IrTypeList_push(call_args, NULL);
     IrTypeList_push(call_args, index);
 
+    Str const *name = SCAN_STR(T->C, "index_mut");
     *trait_out = ir_new_trait(T->C, did, args);
-    return find_core_trait_method(T, "index", target, *trait_out, call_args, span);
+    return find_method_and_adjust_self(T, name, target, *trait_out, call_args, span);
 }
 
 static IrType *check_index(struct TypeChecker *T, struct HirIndex *e)
 {
     IrType *target = check_operandx(T, e->target);
     IrType *index = check_operand(T, e->index);
-    target = auto_deref_full(target);
+    IrType *raw_target = auto_deref_full(target);
 
-    if (IrIsArray(target))
-        return check_array_index(T, target, index);
+    IrGenericArgs *args = IrGenericArgs_new(ALLOCATOR_OF(T->C));
+    DeclId const did = T->C->core_traits[CORE_TRAIT_INDEX];
+    IrGenericArgs_reserve(args, 3);
+    IrGenericArgs_push(args, IrGenericArg_from_type(NULL));
+    IrGenericArgs_push(args, IrGenericArg_from_type(index));
 
-    // Determine the concrete type of the "Index::index" method that will
-    // be used to represent this indexing operation.
-    IrTrait *index_trait;
-    IrType *index_method = find_index_fn(T, target, index, e->span, &index_trait);
-    if (index_method == NULL)
-        pawErr_generic_error(ENV(T), T->pm->name, e->span,
-                "type cannot be indexed");
+    IrTypeList *call_args = IrTypeList_new(ALLOCATOR_OF(T));
+    IrTypeList_push(call_args, NULL);
+    IrTypeList_push(call_args, index);
+
+    Str const *name = SCAN_STR(T->C, "index");
+    IrTrait *trait = ir_new_trait(T->C, did, args);
+    IrType *method = find_method_and_adjust_self(T, name, e->target, trait, call_args, e->span);
+    if (method == NULL)
+        TYPECK_ERROR(T, UnknownMethod,
+                .type = ir_print_type_v2(T->C, target),
+                .method = name,
+                .span = e->span);
 
     DeferredMethodSelections_push(T->defer_methods, (struct DeferredMethodSelection){
                 .id = e->id,
-                .trait = index_trait,
-                .method = index_method,
+                .trait = trait,
+                .method = method,
             });
-    struct IrFnPtr const *fn = IrGetFnPtr(ir_materialize_fn(T->C,
-                IR_TYPE_DID(index_method), IR_GENERIC_ARGS(index_method)));
+    struct IrFnPtr const *fn = IrGetFnPtr(IR_SIGNATURE_FN(T->C, method));
     IrType *fn_target = IrTypeList_get(fn->params, 0);
     IrType *fn_index = IrTypeList_get(fn->params, 1);
 
-    UNIFY_TYPES(T, e->span, ir_deref(fn_target), target);
+    UNIFY_TYPES(T, e->span, ir_deref(fn_target), raw_target);
     UNIFY_TYPES(T, e->span, fn_index, index);
     return ir_deref(fn->result);
 }
@@ -2347,6 +2602,7 @@ static void uninit_binding_checker(struct BindingChecker *bc)
     BindingMap_delete(bc->bound);
 }
 
+// TODO: ref bindings in 1 or more arms of OR pattern?
 static void account_for_binding(struct TypeChecker *T, struct HirIdent ident)
 {
     struct PatState const *ps = T->ms->ps;
@@ -2444,7 +2700,7 @@ static IrType *CheckDerefPat(struct TypeChecker *T, struct HirDerefPat *p)
     // bindings inside `p->pointee` are not allowed unless the bound values are copyable
     // (Paw does not allow moving a value out from behind a pointer)
     IrType *pointee = check_pat(T, p->pointee);
-    return new_ptr(T, pointee);
+    return new_ptr(T, pointee, (enum IrMutability)p->mut);
 }
 
 static IrType *CheckFieldPat(struct TypeChecker *T, struct HirFieldPat *p)
@@ -2555,9 +2811,12 @@ static NodeId get_deref_pat_target(struct TypeChecker *T)
 
 static IrType *CheckBindingPat(struct TypeChecker *T, struct HirBindingPat *p)
 {
-    NodeId const deref_target = get_deref_pat_target(T);
-    if (NODE_ID_EXISTS(deref_target))
-        CopyablePats_insert(T->fs->copyable_pats, p->id, NULL);
+    if (!p->is_ref) {
+        NodeId const deref_target = get_deref_pat_target(T);
+        if (NODE_ID_EXISTS(deref_target))
+            // copying out from behind a pointer
+            CopyablePats_insert(T->fs->copyable_pats, p->id, NULL);
+    }
 
     // binding type is determined using unification
     IrType *type = new_unknown(T, p->span);
@@ -2623,8 +2882,13 @@ static IrType *check_pat(struct TypeChecker *T, struct HirPat *pat)
     SET_NODE_TYPE(T->C, pat, type);
 
     if (HirIsBindingPat(pat)) {
+        // TODO: store binding mutability, i.e. if we can change the value of the local var introduced by the binding, (separate from ref mutability, i.e. if can we write through the created reference) in binding pat
+        // TODO: also, probably don't set the pattern's type to the ref type below, just consider the binding symbol to refer to a reference in the body of the match arm
         struct HirBindingPat const *p = HirGetBindingPat(pat);
-        if (p->is_ref) SET_NODE_TYPE(T->C, pat, new_ptr(T, type));
+        if (p->is_ref) {
+            IrType *ref = new_ptr(T, type, (enum IrMutability)p->ref_mut);
+            SET_NODE_TYPE(T->C, pat, ref);
+        }
     }
 
     leave_pat(T);
@@ -2672,7 +2936,8 @@ static IrType *check_return_expr(struct TypeChecker *T, struct HirReturnExpr *e)
     IrType *have = e->expr != NULL
         ? check_operand(T, e->expr)
         : builtin_type(T, BUILTIN_UNIT);
-    UNIFY_TYPES(T, e->span, have, want);
+    UNIFY_TYPES(T, e->span, want,
+            coerce_to(T, e->span, have, want));
     ++T->rs->count;
 
     return ir_new_never(T->C);
@@ -2719,7 +2984,14 @@ static IrType *check_lvalue(struct TypeChecker *T, struct HirExpr *expr)
             break;
         case kHirUnOpExpr:
             if (HIR_IS_UNOP(expr, UNARY_DEREF)) {
-                type = check_unop_expr(T, HirGetUnOpExpr(expr));
+                struct HirUnOpExpr const *unop = HirGetUnOpExpr(expr);
+                type = check_unop_expr(T, unop);
+
+                IrType *target = GET_NODE_TYPE(T->C, unop->target);
+                if (IrGetPtr(target)->mut != IR_MUTABLE)
+                    TYPECK_ERROR(T, ImmutablePointerWrite,
+                            .type = ir_print_type_v2(T->C, target),
+                            .span = unop->span);
                 break;
             }
             // (fallthrough)
@@ -2751,6 +3023,9 @@ static IrType *check_expr(struct TypeChecker *T, struct HirExpr *expr)
             break;
         case kHirTryExpr:
             type = check_try_expr(T, HirGetTryExpr(expr));
+            break;
+        case kHirAddrOfExpr:
+            type = check_addrof_expr(T, HirGetAddrOfExpr(expr));
             break;
         case kHirUnOpExpr:
             type = check_unop_expr(T, HirGetUnOpExpr(expr));
@@ -2869,7 +3144,8 @@ static void check_module_types(struct TypeChecker *T, struct HirModule m)
 
     check_items(T, m.items);
 
-    struct HirTypeFolder F = create_normalizer(T);
+    struct HirTypeFolder F;
+    init_normalizer(&F, T);
     hir_fold_decl_types(&F, m.items);
 }
 
@@ -2929,7 +3205,8 @@ static void check_constant_types(struct TypeChecker *T)
 
         check_unification_ctx(T->U);
 
-        struct HirTypeFolder F = create_normalizer(T);
+        struct HirTypeFolder F;
+        init_normalizer(&F, T);
         hir_fold_expr_type(&F, expr);
 
         DeclId param_did;

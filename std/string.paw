@@ -10,6 +10,7 @@ pub struct String {
 pub use list::InsertError;
 
 use list::List;
+use ptr;
 use slice;
 
 impl String {
@@ -17,14 +18,14 @@ impl String {
         Self{inner: List::new()}
     }
 
-    pub fn from_chars<T: ToSlice<char>>(chars: T) -> mem::Result<Self> {
-        let s = Self::new();
-        s.extend(chars.to_slice())?;
+    pub fn from_chars<T: ?Sized + AsSlice<char>>(chars: *T) -> mem::Result<Self> {
+        let mut s = Self::new();
+        s.extend(chars.as_slice())?;
         Ok(s)
     }
 
-    pub fn from_slice(text: []char) -> mem::Result<Self> {
-        let s = Self::new();
+    pub fn from_slice(text: *[char]) -> mem::Result<Self> {
+        let mut s = Self::new();
         s.extend(text)?;
         Ok(s)
     }
@@ -37,7 +38,7 @@ impl String {
         self.len() == 0
     }
 
-    pub fn clear(*self) {
+    pub fn clear(*mut self) {
         self.inner.resize(0, '\0');
     }
 
@@ -45,15 +46,15 @@ impl String {
         self.inner.capacity()
     }
 
-    pub fn as_str(*self) -> str {
+    pub fn as_str(*self) -> *str {
         str::from_raw_parts(self.as_ptr(), self.len())
     }
 
-    pub fn from_raw_parts(start: *char, length: usize, capacity: usize) -> Self {
+    pub fn from_raw_parts(start: *mut char, length: usize, capacity: usize) -> Self {
         Self{inner: List::from_raw_parts(start, length, capacity)}
     }
 
-    pub fn into_raw_parts(self) -> (*char, usize, usize) {
+    pub fn into_raw_parts(self) -> (*mut char, usize, usize) {
         let Self{inner} = self; // decompose
         inner.into_raw_parts()
     }
@@ -62,32 +63,32 @@ impl String {
         self.inner.get(index)
     }
 
-    pub fn set(*self, index: usize, value: char) -> Option<char> {
+    pub fn set(*mut self, index: usize, value: char) -> Option<char> {
         self.inner.set(index, value)
     }
 
-    pub fn push(*self, value: char) -> mem::Result<()> {
+    pub fn push(*mut self, value: char) -> mem::Result<()> {
         self.inner.push(value)
     }
 
-    pub fn insert(*self, index: usize, value: char) -> Result<(), InsertError> {
+    pub fn insert(*mut self, index: usize, value: char) -> Result<(), InsertError> {
         self.inner.insert(index, value)
     }
 
-    pub fn remove(*self, index: usize) -> char {
+    pub fn remove(*mut self, index: usize) -> char {
         self.inner.remove(index)
     }
 
-    pub fn pop(*self) -> char {
+    pub fn pop(*mut self) -> char {
         self.inner.pop()
     }
 
-    pub fn reserve(*self, len: usize) -> mem::Result<()> {
+    pub fn reserve(*mut self, len: usize) -> mem::Result<()> {
         self.inner.reserve(len)
     }
 
-    pub fn extend<T: ToSlice<char>>(*self, data: T) -> mem::Result<()> {
-        self.inner.extend_from_slice(data.to_slice())
+    pub fn extend<T: AsSlice<char>>(*mut self, data: T) -> mem::Result<()> {
+        self.inner.extend_from_slice(data.as_slice())
     }
 }
 
@@ -101,58 +102,74 @@ impl AsPtr<char> for String {
     }
 }
 
-impl ToSlice<char> for String {
-    fn to_slice(*self) -> []char {
+impl AsPtrMut<char> for String {
+    fn as_ptr_mut(*mut self) -> *mut char {
+        if self.is_empty() {
+            ptr::dangling_mut()
+        } else {
+            self.inner.as_ptr_mut()
+        }
+    }
+}
+
+impl AsSlice<char> for String {
+    fn as_slice(*self) -> *[char] {
         slice::from_raw_parts(self.as_ptr(), self.len())
+    }
+}
+
+impl AsSliceMut<char> for String {
+    fn as_slice_mut(*mut self) -> *mut [char] {
+        slice::from_raw_parts_mut(self.as_ptr_mut(), self.len())
     }
 }
 
 impl Index<usize> for String {
     type Output = char;
     fn index(*self, index: usize) -> *char {
-        &self.to_slice()[index]
+        &self.as_slice()[index]
     }
 }
 
 impl Hash for String {
     fn hash(*self) -> uint64 {
-        self.to_slice().hash()
+        self.as_slice().hash()
     }
 }
 
 impl Eq<Self> for String {
     fn eq(*self, rhs: *Self) -> bool {
-        self.to_slice().eq(&rhs.to_slice())
+        self.as_slice().eq(rhs.as_slice())
     }
 }
 
 impl Eq<str> for String {
     fn eq(*self, rhs: *str) -> bool {
-        self.to_slice().eq(&rhs.to_slice())
+        self.as_slice().eq(rhs.as_slice())
     }
 }
 
 impl Eq<String> for str {
     fn eq(*self, rhs: *String) -> bool {
-        self.to_slice().eq(&rhs.to_slice())
+        self.as_slice().eq(rhs.as_slice())
     }
 }
 
-impl Eq<[]char> for String {
-    fn eq(*self, rhs: *[]char) -> bool {
-        self.to_slice().eq(rhs)
+impl Eq<[char]> for String {
+    fn eq(*self, rhs: *[char]) -> bool {
+        self.as_slice().eq(rhs)
     }
 }
 
-impl Eq<String> for []char {
+impl Eq<String> for [char] {
     fn eq(*self, rhs: *String) -> bool {
-        self.eq(&rhs.to_slice())
+        self.eq(rhs.as_slice())
     }
 }
 
 impl Ord<Self> for String {
     fn cmp(*self, rhs: *Self) -> Ordering {
-        self.to_slice().cmp(&rhs.to_slice())
+        self.as_slice().cmp(rhs.as_slice())
     }
 }
 
@@ -175,7 +192,7 @@ impl IntoIterator for *String {
     type IntoIter = Iter<char>;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.to_slice().into_iter()
+        self.as_slice().into_iter()
     }
 }
 
@@ -184,7 +201,7 @@ impl IntoIterator for *String {
 //    type IntoIter = slice::IteratorMut<char>;
 //
 //    fn into_iter(self) -> Self::IntoIter {
-//        self.to_slice_mut().into_iter()
+//        self.as_slice_mut().into_iter()
 //    }
 //}
 
@@ -192,7 +209,7 @@ impl IntoIterator for *String {
 use io;
 
 impl io::Write for String {
-    fn write(*self, data: []char) -> io::Result<usize> {
+    fn write(*mut self, data: *[char]) -> io::Result<usize> {
         self.extend(data)?;
         Ok(data.len())
     }
@@ -201,7 +218,7 @@ impl io::Write for String {
 use fmt;
 
 impl fmt::Display for String {
-    fn fmt(*self, f: *fmt::Formatter) -> fmt::Result<()> {
-        f.write_slice(self.to_slice())
+    fn fmt(*self, f: *mut fmt::Formatter) -> fmt::Result<()> {
+        f.write_slice(self.as_slice())
     }
 } 

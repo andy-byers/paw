@@ -4,15 +4,15 @@ use io;
 use fmt;
 use string::String;
 
-fn check_fstring(lhs: fmt::Result<String>, rhs: str) {
-    let lhs = lhs.unwrap().to_slice();
-    assert(lhs.eq(&rhs.to_slice()));
+fn check_fstring(lhs: fmt::Result<String>, rhs: *str) {
+    let lhs = lhs.unwrap().as_slice();
+    assert(lhs.eq(rhs.as_slice()));
 }
 
 struct Custom;
 
 impl fmt::Display for Custom {
-    fn fmt(*self, f: *fmt::Formatter) -> fmt::Result<()> {
+    fn fmt(*self, f: *mut fmt::Formatter) -> fmt::Result<()> {
         "<Custom>".fmt(f)
     }
 }
