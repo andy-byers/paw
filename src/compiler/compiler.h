@@ -119,6 +119,7 @@ struct Compiler {
     struct IrType *default_int;
     struct IrType *default_float;
 
+    DeclId std_math_PI;
     DeclId std_math_NAN;
     DeclId std_math_INFINITY;
     DeclId std_ops_ordering;

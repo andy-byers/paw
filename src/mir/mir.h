@@ -70,6 +70,10 @@ typedef struct MirConstant {
     int value;
 } MirConstant;
 
+typedef struct MirLocalId {
+    int value;
+} MirLocalId;
+
 typedef struct MirId {
     int value;
 } MirId;
@@ -157,6 +161,7 @@ struct MirAllocLocal {
     MIR_INSTRUCTION_HEADER;
     struct MirPlace output;
     struct Str const *name;
+    MirLocalId id;
 };
 
 struct MirArray {
@@ -169,6 +174,7 @@ struct MirAggregate {
     MIR_INSTRUCTION_HEADER;
     int discr;
     struct MirPlaceList *fields;
+    struct MirPlace temp;
     struct MirPlace output;
 };
 
@@ -367,7 +373,7 @@ struct MirInstruction *mir_new_alloc_local(struct Mir *mir, struct SourceSpan sp
 
 struct MirInstruction *mir_new_array(struct Mir *mir, struct SourceSpan span, struct MirPlaceList *elems, struct MirPlace output);
 
-struct MirInstruction *mir_new_aggregate(struct Mir *mir, struct SourceSpan span, struct MirPlaceList *fields, struct MirPlace output, int discr);
+struct MirInstruction *mir_new_aggregate(struct Mir *mir, struct SourceSpan span, struct MirPlaceList *fields, struct MirPlace temp, struct MirPlace output, int discr);
 
 struct MirInstruction *mir_new_capture(struct Mir *mir, struct SourceSpan span, struct MirPlace target);
 
@@ -410,6 +416,13 @@ struct MirInstruction *mir_new_switch(struct Mir *mir, struct SourceSpan span, s
 struct MirInstruction *mir_new_unreachable(struct Mir *mir, struct SourceSpan span);
 
 struct MirInstruction *mir_new_return(struct Mir *mir, struct SourceSpan span);
+
+struct MirLocalData {
+    paw_Bool is_captured : 1;
+    struct SourceSpan span;
+    struct IrType *type;
+    struct Str const *name;
+};
 
 struct MirConstantData {
     IrConst *data;
@@ -457,6 +470,7 @@ struct Mir {
     struct Pool *pool;
     struct Allocator a;
     struct Annotations *annotations;
+    struct MirLocalDataList *locals;
     struct MirRegisterDataList *registers;
     struct MirBlockDataList *blocks;
     struct MirUpvalueList *upvalues;
@@ -500,6 +514,7 @@ DEFINE_LIST(MirRegisterList, MirRegister)
 DEFINE_LIST(MirBlockList, MirBlock)
 DEFINE_LIST(MirBucketList, struct MirBlockList *)
 DEFINE_LIST(MirConstantDataList, struct MirConstantData)
+DEFINE_LIST(MirLocalDataList, struct MirLocalData)
 DEFINE_LIST(MirRegisterDataList, struct MirRegisterData)
 DEFINE_LIST(MirRegisterPtrList, MirRegister *)
 DEFINE_LIST(MirBlockDataList, struct MirBlockData *)
@@ -508,11 +523,17 @@ DEFINE_LIST(MirBodyList, struct Mir *)
 struct Mir *mir_new(struct Compiler *C, int modno, struct SourceSpan span, struct Str const *name, DeclId did, IrGenericArgs *args, IrTypeList *param_types, IrType *result_type, Annotations *annotations, struct IrType *type, struct IrType *self, DeclId parent_id, enum FnKind fn_kind, paw_Bool is_pub, paw_Bool is_poly);
 void mir_free(struct Mir *mir);
 
+MirLocalId mir_new_local(struct Mir *mir, Str const *name, IrType *type, struct SourceSpan span);
+struct MirPlace mir_get_local_addr(struct Mir *mir, MirLocalId id);
+
 struct MirBlockData *mir_new_block(struct Mir *mir);
 
 // Get a pointer to each variable read or written by a given instruction
 struct MirPlacePtrList *mir_get_loads(struct Mir *mir, struct MirInstruction *instr);
 struct MirPlacePtrList *mir_get_stores(struct Mir *mir, struct MirInstruction *instr);
+
+struct MirPlacePtrList *mir_get_inputs(struct Mir *mir, struct MirInstruction *instr);
+struct MirPlacePtrList *mir_get_outputs(struct Mir *mir, struct MirInstruction *instr);
 
 static MirId mir_next_id(struct Mir *mir)
 {

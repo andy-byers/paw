@@ -697,6 +697,13 @@ static IrType *ir_auto_deref(IrType *type)
     return IrIsPtr(type) ? ir_deref(type) : type;
 }
 
+static IrType *ir_remove_indirection_v2(IrType *type)
+{
+    while (IrIsPtr(type))
+        type = ir_deref(type);
+    return type;
+}
+
 static int ir_get_indirection_level(IrType *type)
 {
     int level = 0;

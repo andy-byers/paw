@@ -633,8 +633,34 @@ public:
             && pawS_eq(mir->name, SCAN_STR(C, name));
     }
 
-#define READ_ARG_AS(State_, Ty_, Index_) B->CreateLoad(Ty_, (State_).get_arg(Index_))
-#define READ_ARG(State_, Index_) READ_ARG_AS(State_, (State_).get_fn()->get_type()->get_param_type(Index_)->get_ty(), Index_)
+    struct LocalArg {
+        llvm::Type *type;
+        llvm::Value *value;
+    };
+
+    std::vector<LocalArg> setup_builtin_args(State &state)
+    {
+        auto *fn = state.get_fn();
+        auto *fn_type = fn->get_type();
+        std::vector<llvm::Value *> values;
+        values.reserve(fn_type->get_num_params());
+        for (unsigned i = 0; i < fn_type->get_num_params(); ++i) {
+            values.push_back(B->CreateAlloca(*fn_type->get_param_type(i)));
+        }
+        state.write_args_to_locals(&values[0]);
+        std::vector<LocalArg> locals;
+        locals.reserve(values.size());
+        for (unsigned i = 0; i < fn_type->get_num_params(); ++i) {
+            locals.push_back({
+                    .type = *fn_type->get_param_type(i),
+                    .value = values[i],
+                });
+        }
+        return locals;
+    }
+
+#define READ_ARG_AS(Args_, Ty_, Index_) B->CreateLoad(Ty_, (Args_).at(Index_).value)
+#define READ_ARG(Args_, Index_) READ_ARG_AS(Args_, (Args_).at(Index_).type, Index_)
 
     void generate_array_uninit(Mir const *mir, Fn *fn)
     {
@@ -646,6 +672,7 @@ public:
         auto const N = irconst->value.value.usize;
 
         State state(X, fn);
+        auto const args = setup_builtin_args(state);
 
         auto *array_ty = X.get_array_ty(*get_type(irtype), N);
         auto *array = llvm::PoisonValue::get(array_ty);
@@ -662,6 +689,7 @@ public:
         auto const N = irconst->value.value.usize;
 
         State state(X, fn);
+        auto const args = setup_builtin_args(state);
 
         auto *array_ty = X.get_array_ty(*get_type(irtype), N);
         auto *array = llvm::Constant::getNullValue(array_ty);
@@ -679,13 +707,14 @@ public:
         auto const N = irconst->value.value.u64;
 
         State state(X, fn);
+        auto const args = setup_builtin_args(state);
 
         auto *element_type = get_type(irtype);
         auto *array_ty = X.get_array_ty(*element_type, N);
         llvm::Value *array;
         if (element_type->get_bitsize() != 0) {
             array = llvm::UndefValue::get(array_ty);
-            auto *element = READ_ARG_AS(state, *element_type, 0);
+            auto *element = READ_ARG_AS(args, *element_type, 0);
             for (auto i = 0U; i < N; ++i) {
                 array = B->CreateInsertValue(array, element, i);
             }
@@ -698,13 +727,14 @@ public:
     void generate_mem_drop_in_place(Mir const *mir, Fn *fn)
     {
         State state(X, fn);
+        auto const args = setup_builtin_args(state);
         auto *irfn = IrGetFnPtr(IR_SIGNATURE_FN(C, mir->type));
         auto *irtype = ir_deref(IrTypeList_first(irfn->params));
         // The type may not have an implementation of Drop since there is no `Drop` bound on
         // type `T` in the Paw signature.
         if (ir_needs_drop(C, irtype)) {
             auto *irdrop = ir_get_custom_drop_type(C, irtype);
-            auto *arg = READ_ARG_AS(state, X.get_ptr_ty(), 0);
+            auto *arg = READ_ARG_AS(args, X.get_ptr_ty(), 0);
             B->CreateCall(get_fn(irdrop)->get_fn(), arg);
         }
         state.create_return();
@@ -737,6 +767,7 @@ public:
                     IR_FIRST_GENERIC_ARG(mir->type));
 
         State state(X, fn);
+        auto const args = setup_builtin_args(state);
         auto *result = X.create_i1(ir_needs_drop(C, pointee_irtype));
         state.create_return(result);
     }
@@ -748,7 +779,8 @@ public:
                     IR_FIRST_GENERIC_ARG(mir->type)));
 
         State state(X, fn);
-        auto *pointer = READ_ARG_AS(state, X.get_ptr_ty(), 0);
+        auto const args = setup_builtin_args(state);
+        auto *pointer = READ_ARG_AS(args, X.get_ptr_ty(), 0);
         auto *result = read_value(*pointee_type, pointer);
         state.create_return(result);
     }
@@ -760,8 +792,9 @@ public:
                     IR_FIRST_GENERIC_ARG(mir->type)));
 
         State state(X, fn);
-        auto *pointer = READ_ARG_AS(state, X.get_ptr_ty(), 0);
-        auto *value = READ_ARG_AS(state, *pointee_type, 1);
+        auto const args = setup_builtin_args(state);
+        auto *pointer = READ_ARG_AS(args, X.get_ptr_ty(), 0);
+        auto *value = READ_ARG_AS(args, *pointee_type, 1);
         write_value(*pointee_type, value, pointer);
         state.create_return();
     }
@@ -773,9 +806,10 @@ public:
                     IR_FIRST_GENERIC_ARG(mir->type)));
 
         State state(X, fn);
+        auto const args = setup_builtin_args(state);
 
-        auto *pointer = READ_ARG(state, 0);
-        auto *offset = READ_ARG(state, 1);
+        auto *pointer = READ_ARG(args, 0);
+        auto *offset = READ_ARG(args, 1);
         auto *result = B->CreateInBoundsGEP(
                 *pointee_type, pointer, offset);
 
@@ -798,9 +832,10 @@ public:
                     false));
 
         State state(X, fn);
-        auto *left = READ_ARG_AS(state, X.get_ptr_ty(), 0);
-        auto *right = READ_ARG_AS(state, X.get_ptr_ty(), 1);
-        auto *size = READ_ARG_AS(state, X.get_isize_ty(), 2);
+        auto const args = setup_builtin_args(state);
+        auto *left = READ_ARG_AS(args, X.get_ptr_ty(), 0);
+        auto *right = READ_ARG_AS(args, X.get_ptr_ty(), 1);
+        auto *size = READ_ARG_AS(args, X.get_isize_ty(), 2);
         auto *result = B->CreateCall(callee, {left, right, size});
         state.create_return(result);
     }
@@ -808,9 +843,10 @@ public:
     void generate_ptr_memcpy(Mir const *mir, Fn *fn)
     {
         State state(X, fn);
-        auto *dest = READ_ARG_AS(state, X.get_ptr_ty(), 0);
-        auto *src = READ_ARG_AS(state, X.get_ptr_ty(), 1);
-        auto *size = READ_ARG_AS(state, X.get_isize_ty(), 2);
+        auto const args = setup_builtin_args(state);
+        auto *dest = READ_ARG_AS(args, X.get_ptr_ty(), 0);
+        auto *src = READ_ARG_AS(args, X.get_ptr_ty(), 1);
+        auto *size = READ_ARG_AS(args, X.get_isize_ty(), 2);
         X.create_memcpy(dest, src, size, false);
         state.create_return(dest);
     }
@@ -818,9 +854,10 @@ public:
     void generate_ptr_memmove(Mir const *mir, Fn *fn)
     {
         State state(X, fn);
-        auto *dest = READ_ARG_AS(state, X.get_ptr_ty(), 0);
-        auto *src = READ_ARG_AS(state, X.get_ptr_ty(), 1);
-        auto *size = READ_ARG_AS(state, X.get_isize_ty(), 2);
+        auto const args = setup_builtin_args(state);
+        auto *dest = READ_ARG_AS(args, X.get_ptr_ty(), 0);
+        auto *src = READ_ARG_AS(args, X.get_ptr_ty(), 1);
+        auto *size = READ_ARG_AS(args, X.get_isize_ty(), 2);
         X.create_memmove(dest, src, size, false);
         state.create_return(dest);
     }
@@ -828,9 +865,10 @@ public:
     void generate_ptr_memset(Mir const *mir, Fn *fn)
     {
         State state(X, fn);
-        auto *ptr = READ_ARG_AS(state, X.get_ptr_ty(), 0);
-        auto *value = READ_ARG_AS(state, X.get_i8_ty(), 1);
-        auto *size = READ_ARG_AS(state, X.get_isize_ty(), 2);
+        auto const args = setup_builtin_args(state);
+        auto *ptr = READ_ARG_AS(args, X.get_ptr_ty(), 0);
+        auto *value = READ_ARG_AS(args, X.get_i8_ty(), 1);
+        auto *size = READ_ARG_AS(args, X.get_isize_ty(), 2);
         X.create_memset(ptr, value, size);
         state.create_return(ptr);
     }
@@ -839,7 +877,8 @@ public:
     void generate_ptr_strlen(Mir const *mir, Fn *fn)
     {
         State state(X, fn);
-        auto *string = READ_ARG_AS(state, X.get_ptr_ty(), 0);
+        auto const args = setup_builtin_args(state);
+        auto *string = READ_ARG_AS(args, X.get_ptr_ty(), 0);
         auto *result = X.call_strlen(string);
         state.create_return(result);
     }
@@ -847,17 +886,19 @@ public:
     void generate_from_raw_parts(Mir const *mir, Fn *fn)
     {
         State state(X, fn);
+        auto const args = setup_builtin_args(state);
         llvm::Value *result = llvm::UndefValue::get(X.get_fatptr_ty());
-        result = B->CreateInsertValue(result, READ_ARG(state, 0), 0);
-        result = B->CreateInsertValue(result, READ_ARG(state, 1), 1);
+        result = B->CreateInsertValue(result, READ_ARG(args, 0), 0);
+        result = B->CreateInsertValue(result, READ_ARG(args, 1), 1);
         state.create_return(result);
     }
 
     void generate_fatptr_field_getter(Mir const *mir, Fn *fn, size_t index)
     {
         State state(X, fn);
+        auto const args = setup_builtin_args(state);
         auto *struct_ty = X.get_fatptr_ty();
-        auto *struct_ptr = state.get_arg(0);
+        auto *struct_ptr = args[0].value;
         auto *element_ty = struct_ty->getElementType(index);
         auto *element_ptr = B->CreateConstInBoundsGEP2_32(
                 struct_ty, struct_ptr, 0, index);
@@ -873,10 +914,11 @@ public:
                     /* isVarArg= */ true));
 
         State state(X, fn);
-        auto *value = READ_ARG(state, 0);
-        auto *precision = READ_ARG(state, 1);
-        auto *output = READ_ARG(state, 2);
-        auto *output_len = READ_ARG(state, 3);
+        auto const args = setup_builtin_args(state);
+        auto *value = READ_ARG(args, 0);
+        auto *precision = READ_ARG(args, 1);
+        auto *output = READ_ARG(args, 2);
+        auto *output_len = READ_ARG(args, 3);
         auto *fmt = B->CreateGlobalString("%.*g");
         auto *result = B->CreateCall(callee, {output, output_len, fmt, precision, value});
         state.create_return(B->CreateZExt(result, X.get_isize_ty()));
@@ -926,8 +968,9 @@ public:
                     /* isVarArg= */ true));
 
         State state(X, fn);
-        auto *path = READ_ARG(state, 0);
-        auto *flags = READ_ARG(state, 1);
+        auto const args = setup_builtin_args(state);
+        auto *path = READ_ARG(args, 0);
+        auto *flags = READ_ARG(args, 1);
         auto *fd = B->CreateCall(callee, {path, flags});
         state.create_return(fd);
     }
@@ -982,13 +1025,14 @@ public:
             fn.get_fn()->setDoesNotReturn();
 
             State state(X, &fn);
+            auto const args = setup_builtin_args(state);
 
             auto *stream = B->CreateLoad(
                 B->getPtrTy(),
                 stream_ptr,
                 "stream");
 
-            auto *message = READ_ARG_AS(state, *message_type, 0);
+            auto *message = READ_ARG_AS(args, *message_type, 0);
             auto *ptr = B->CreateExtractValue(message, 0ULL);
             auto *len = B->CreateExtractValue(message, 1ULL);
             B->CreateCall(write, {ptr, X.create_isize(1), len, stream});
@@ -1128,6 +1172,9 @@ public:
         PawState state(*this, fn, mir, state_);
         enter_fn(state);
 
+if(mangle_mir_name(mir) == "_PN4code8eval_num") {
+puts("haiii");
+}
         for (int b = 0; b < mir->blocks->count; ++b) {
             auto *block = state.blocks_[(size_t)b];
             state.current_.value = b;
@@ -1136,6 +1183,11 @@ public:
             auto *bb = mir->blocks->data[b];
             for (int i = 0; i < bb->instructions->count; ++i)
                 create_instruction(bb->instructions->data[i]);
+
+            if (b == 0) {
+                B->SetInsertPointPastAllocas(*fn);
+                state.write_args_to_locals(&state.values_[1]);
+            }
         }
 
         leave_fn();
@@ -1260,10 +1312,11 @@ public:
                 });
         Fn main_fn(X, "main", llvm::Function::ExternalLinkage, &main_type);
         State state(X, &main_fn);
+        auto const args = setup_builtin_args(state);
 
-        auto *argc64 = B->CreateSExt(main_fn.get_arg(0), X.get_isize_ty());
+        auto *argc64 = B->CreateSExt(args[0].value, X.get_isize_ty());
         B->CreateStore(argc64, os_argc_);
-        B->CreateStore(main_fn.get_arg(1), os_argv_);
+        B->CreateStore(args[1].value, os_argv_);
 
         // TODO: sext if smaller
         auto *ret = B->CreateCall(inner);
@@ -1490,6 +1543,9 @@ private:
     void create_instruction(MirInstruction *instr)
     {
         switch (MIR_KINDOF(instr)) {
+            case kMirAllocLocal:
+                create_alloclocal(instr->AllocLocal_);
+                break;
             case kMirNoop:
             case kMirKill:
                 return;
@@ -1559,7 +1615,6 @@ private:
             case kMirGoto:
                 create_goto(instr->Goto_);
                 break;
-            case kMirAllocLocal:
             case kMirCapture:
                 break;
             case kMirGetRange:
@@ -1608,6 +1663,13 @@ private:
         auto const [text, len] = itr->second;
         return llvm::ConstantStruct::get(
                 X.get_str_ty(), {text, len});
+    }
+
+    void create_alloclocal(MirAllocLocal const &x)
+    {
+        auto *type = mir_place_type((Mir *)state_->mir_, x.output);
+        auto *local = B->CreateAlloca(*get_type(ir_deref(type)));
+        set_result(x.output, local);
     }
 
     // TODO: locals that became SSA registers need their drops removed, then use ir_deref instead of ir_auto_deref
@@ -1659,6 +1721,9 @@ private:
     void create_global(MirGlobal const &x)
     {
         auto *irtype = get_place_irtype(x.output);
+if (pawS_eq(ir_get_fn_def(C, IR_TYPE_DID(irtype))->name, SCAN_STR(C, "eval_num"))){
+puts("haiii");
+}
         auto *itr = fns_.lookup(irtype);
         paw_assert(itr != nullptr);
 
@@ -1668,11 +1733,13 @@ private:
 
     void create_aggregate(MirAggregate const &x)
     {
-        if (IrIsUnit(get_place_irtype(x.output))) {
+        IrType *irtype = get_place_irtype(x.output);
+        if (IrIsUnit(irtype)) {
             set_result(x.output, X.create_unit());
             return;
         }
-        auto *object_type = cast<ObjectType>(get_place_type(x.output));
+        auto *object_type = cast<ObjectType>(get_type(irtype));
+//TODO        auto *object_type = cast<ObjectType>(get_place_type(x.output));
         auto *variant_ty = object_type->get_variant_ty(Discriminant(x.discr));
 
         auto index = 0U;
@@ -1687,7 +1754,11 @@ private:
             init = B->CreateInsertValue(init,
                     operand(MirPlaceList_get(x.fields, i)),
                     index++, "agg.init." + std::to_string(i));
-        set_result(x.output, init);
+//TODO        set_result(x.output, init);
+        auto *temp = operand(x.temp);
+        B->CreateStore(init, temp);
+        auto *output = B->CreateLoad(*object_type, temp);
+        set_result(x.output, output);
     }
 
     IrType *get_place_irtype(MirPlace const place)
@@ -1712,14 +1783,15 @@ private:
         auto *irtype = get_place_irtype(place);
         switch (place.kind) {
             case MIR_PLACE_REGISTER:
-                if (ir_is_capturing_closure(C, irtype)) {
-                    auto const *mir = *mirs_.lookup(irtype);
-                    llvm::Type *env_ty = create_env_type(mir->upvalues)
-                        ->get_variant_ty(Discriminant::base());
-                    return B->CreateLoad(env_ty, state_->get_raw_value(place.r));
-                }
-                return B->CreateLoad(*get_type(irtype),
-                        state_->get_raw_value(place.r));
+//TODO                if (ir_is_capturing_closure(C, irtype)) {
+//TODO                    auto const *mir = *mirs_.lookup(irtype);
+//TODO                    llvm::Type *env_ty = create_env_type(mir->upvalues)
+//TODO                        ->get_variant_ty(Discriminant::base());
+//TODO                    return B->CreateLoad(env_ty, state_->get_raw_value(place.r));
+//TODO                }
+//TODO                return B->CreateLoad(*get_type(irtype),
+//TODO                        state_->get_raw_value(place.r));
+                return state_->get_raw_value(place.r);
             case MIR_PLACE_UPVALUE:
                 return B->CreateLoad(*get_type(irtype),
                         state_->get_upvalue_ptr(unsigned(place.up)));
@@ -2149,9 +2221,14 @@ private:
 
     void create_return(MirReturn const &)
     {
-        auto const result = mir_get_register(state_->mir_, MirRegister{0});
-        auto *result_irtype = get_place_irtype(result);
-        state_->create_return(IrIsUnit(result_irtype) ? nullptr : operand(result));
+        auto *irtype = state_->mir_->result_type;
+        if (IrIsUnit(irtype)) {
+            state_->create_return(nullptr);
+            return;
+        }
+        auto const ret = mir_get_register(state_->mir_, MirRegister{0});
+        auto *result = B->CreateLoad(*get_type(irtype), operand(ret));
+        state_->create_return(result);
     }
 
     void create_branch(MirBranch const &x)
@@ -2287,7 +2364,8 @@ private:
     void set_result(MirPlace place, llvm::Value *value)
     {
         if (place.kind == MIR_PLACE_REGISTER) {
-            B->CreateStore(value, state_->get_raw_value(place.r));
+            state_->values_[(size_t)place.r.value] = value;
+//TODO            B->CreateStore(value, state_->get_raw_value(place.r));
         } else {
             paw_assert(place.kind == MIR_PLACE_UPVALUE);
             B->CreateStore(value, state_->get_upvalue_ptr(unsigned(place.up)));
@@ -2430,20 +2508,26 @@ PawState::PawState(CodeGenerator &G, Fn *fn, Mir const *mir, PawState *outer)
     B->SetInsertPointPastAllocas(*fn);
 
     {
-        // allocate memory for local variables
-        auto *type = fn->get_type();
-        // first local is the return value
-        values_.front() = X->create_alloca(type->get_return_type());
-        // copy arguments from base class
-        auto const num_args = unsigned(fptr->params->count);
-        for (auto i = 0U; i < num_args; ++i)
-            values_[1 + i] = get_arg(i);
-        // allocate stack memory for the rest of the locals
-        for (auto i = 1 + num_args; i < unsigned(mir->registers->count); ++i) {
-            auto const data = MirRegisterDataList_get(mir->registers, int(i));
-            auto *type = G.get_type(data.type);
-            values_[i] = X->create_alloca(type);
-        }
+//TODO        // allocate memory for local variables
+//TODO        auto *type = fn->get_type();
+//TODO        auto const num_args = unsigned(fptr->params->count);
+//TODO        // first local is the return value
+//TODO        values_.front() = X->create_alloca(type->get_return_type());
+//TODO        // copy arguments from base class
+//TODO        auto const num_args = unsigned(fptr->params->count);
+//TODO        for (auto i = 0U; i < num_args; ++i)
+//TODO            values_[1 + i] = get_arg(i);
+//TODO        // allocate stack memory for the rest of the locals
+//TODO        for (auto i = 1 + num_args; i < unsigned(mir->locals->count); ++i) {
+//TODO            auto const data = MirLocalDataList_get(mir->locals, int(i));
+//TODO            auto *type = G.get_type(data.type);
+//TODO            values_[i] = X->create_alloca(type);
+//TODO        }
+//TODO        for (auto i = 1 + num_args; i < unsigned(mir->registers->count); ++i) {
+//TODO            auto const data = MirRegisterDataList_get(mir->registers, int(i));
+//TODO            auto *type = G.get_type(data.type);
+//TODO            values_[i] = X->create_alloca(type);
+//TODO        }
     }
 
     if (is_capturing_closure) {
@@ -2457,13 +2541,22 @@ PawState::PawState(CodeGenerator &G, Fn *fn, Mir const *mir, PawState *outer)
         }
     }
 
-    // There should be no alloca instructions after this point. alloca can
-    // only appear at the start of the entry block. Note that the entry
-    // block is not contained in the "blocks_" list. It is a special basic
-    // blocks not represented in the MIR.
-    B->SetInsertPoint(get_entry());
+//TODO    // There should be no alloca instructions after this point. alloca can
+//TODO    // only appear at the start of the entry block. Note that the entry
+//TODO    // block is not contained in the "blocks_" list. It is a special basic
+//TODO    // blocks not represented in the MIR.
+//TODO    B->SetInsertPoint(get_entry());
+//TODO
+//TODO    for (int i = 0; i < mir->blocks->count; ++i) {
+//TODO        auto const name = "bb" + std::to_string(i);
+//TODO        blocks_[unsigned(i)] = llvm::BasicBlock::Create(*c, name, *fn);
+//TODO    }
 
-    for (int i = 0; i < mir->blocks->count; ++i) {
+    if (blocks_.empty())
+        blocks_.resize(1);
+
+    blocks_[0] = get_entry();
+    for (int i = 1; i < mir->blocks->count; ++i) {
         auto const name = "bb" + std::to_string(i);
         blocks_[unsigned(i)] = llvm::BasicBlock::Create(*c, name, *fn);
     }
@@ -2471,7 +2564,7 @@ PawState::PawState(CodeGenerator &G, Fn *fn, Mir const *mir, PawState *outer)
     for (int i = 0; i < mir->kcache->data->count; ++i)
         constants_[unsigned(i)] = G.create_constant(mir->kcache->data->data[i]);
 
-    B->CreateBr(blocks_.front());
+//TODO    B->CreateBr(blocks_.front());
     G.state_ = this;
 }
 

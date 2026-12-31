@@ -293,7 +293,7 @@ static struct MirPlace add_local(struct Mir *mir, char const *name, IrType *type
     int const num_locals = mir->registers->count;
     MirRegisterDataList_push(mir->registers, (struct MirRegisterData){
             .is_captured = PAW_FALSE,
-            .type = type,
+            .type = ir_new_ptr(mir->C, type, IR_MUTABLE),
             .name = SCAN_STR(mir->C, name),
             .span = {0}, // TODO: span ref kind for "generated from drop"
             });
@@ -461,9 +461,16 @@ static struct MirRegisterData copy_register(struct MonoCollector *M, struct MirR
     return reg;
 }
 
+static struct MirLocalData copy_local(struct MonoCollector *M, struct MirLocalData local)
+{
+    local.type = copy_type(M, local.type);
+    return local;
+}
+
 static void do_monomorphize(struct MonoCollector *M, struct Mir *base, struct Mir *inst)
 {
     MirRegisterDataList_reserve(inst->registers, base->registers->count);
+    MirLocalDataList_reserve(inst->locals, base->locals->count);
     MirBlockDataList_reserve(inst->blocks, base->blocks->count);
     MirCaptureList_reserve(inst->captured, base->captured->count);
     MirUpvalueList_reserve(inst->upvalues, base->upvalues->count);
@@ -473,6 +480,14 @@ static void do_monomorphize(struct MonoCollector *M, struct Mir *base, struct Mi
         LIST_FOREACH (base->registers, pfrom) {
             struct MirRegisterData const to = copy_register(M, *pfrom);
             MirRegisterDataList_push(inst->registers, to);
+        }
+    }
+
+    {
+        struct MirLocalData *pfrom;
+        LIST_FOREACH (base->locals, pfrom) {
+            struct MirLocalData const to = copy_local(M, *pfrom);
+            MirLocalDataList_push(inst->locals, to);
         }
     }
 

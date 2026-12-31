@@ -66,42 +66,82 @@ State::State(Context &X, Fn *fn)
     entry_ = llvm::BasicBlock::Create(*c, "entry", *fn);
     B->SetInsertPoint(entry_);
 
-    args_.reserve(fn->get_num_args());
-    auto const fn_info = get_abi_info_(X, *fn_type);
+//TODO    args_.reserve(fn->get_num_args());
+//TODO    auto const fn_info = get_abi_info_(X, *fn_type);
+//TODO    for (auto iparam = 0U, iarg = 0U; iparam < fn_type->get_num_params(); ++iparam) {
+//TODO        auto *type = fn_type->get_param_type(iparam);
+//TODO        auto const info = fn_info.param_info[iparam];
+//TODO        switch (info.kind) {
+//TODO            case AbiInfo::Kind::EMPTY: {
+//TODO                auto *alloca = X.create_alloca(type);
+//TODO                B->CreateStore(X.create_unit(), alloca);
+//TODO                args_.push_back(alloca);
+//TODO                break;
+//TODO            }
+//TODO            case AbiInfo::Kind::VALUE: {
+//TODO                auto *value = fn_->get_arg(iarg++);
+//TODO                auto *alloca = X.create_alloca(info.param_ty);
+//TODO                store_abi_arg(X, value, alloca, info.param_ty, *type);
+//TODO                args_.push_back(alloca);
+//TODO                break;
+//TODO            }
+//TODO            case AbiInfo::Kind::EXPAND: {
+//TODO                auto *alloca = X.create_alloca(info.param_ty);
+//TODO                auto *fields = llvm::cast<llvm::StructType>(info.param_ty);
+//TODO                for (unsigned j = 0; j < fields->getNumElements(); ++j) {
+//TODO                    auto *ptr = B->CreateStructGEP(info.param_ty, alloca, j);
+//TODO                    auto *value = fn_->get_arg(iarg++);
+//TODO                    store_abi_arg(X, value, ptr, info.param_ty, *type);
+//TODO                }
+//TODO                args_.push_back(alloca);
+//TODO                break;
+//TODO            }
+//TODO            case AbiInfo::Kind::MEMORY: {
+//TODO                auto *alloca = X.create_alloca(type);
+//TODO                auto *value = B->CreateLoad(type->get_ty(),
+//TODO                        fn_->get_arg(iarg++));
+//TODO                B->CreateStore(value, alloca);
+//TODO                args_.push_back(alloca);
+//TODO                break;
+//TODO            }
+//TODO        }
+//TODO    }
+}
+
+void State::write_args_to_locals(llvm::Value *const *locals) const
+{
+    auto *B = X->get_builder();
+    auto *c = X->get_context();
+    auto *fn_type = fn_->get_type();
+
+    auto const fn_info = get_abi_info_(*X, *fn_type);
     for (auto iparam = 0U, iarg = 0U; iparam < fn_type->get_num_params(); ++iparam) {
         auto *type = fn_type->get_param_type(iparam);
         auto const info = fn_info.param_info[iparam];
+        auto *alloca = locals[iparam];
         switch (info.kind) {
             case AbiInfo::Kind::EMPTY: {
-                auto *alloca = X.create_alloca(type);
-                B->CreateStore(X.create_unit(), alloca);
-                args_.push_back(alloca);
+                B->CreateStore(X->create_unit(), alloca);
                 break;
             }
             case AbiInfo::Kind::VALUE: {
                 auto *value = fn_->get_arg(iarg++);
-                auto *alloca = X.create_alloca(info.param_ty);
-                store_abi_arg(X, value, alloca, info.param_ty, *type);
-                args_.push_back(alloca);
+                store_abi_arg(*X, value, alloca, info.param_ty, *type);
                 break;
             }
             case AbiInfo::Kind::EXPAND: {
-                auto *alloca = X.create_alloca(info.param_ty);
                 auto *fields = llvm::cast<llvm::StructType>(info.param_ty);
                 for (unsigned j = 0; j < fields->getNumElements(); ++j) {
                     auto *ptr = B->CreateStructGEP(info.param_ty, alloca, j);
                     auto *value = fn_->get_arg(iarg++);
-                    store_abi_arg(X, value, ptr, info.param_ty, *type);
+                    store_abi_arg(*X, value, ptr, info.param_ty, *type);
                 }
-                args_.push_back(alloca);
                 break;
             }
             case AbiInfo::Kind::MEMORY: {
-                auto *alloca = X.create_alloca(type);
                 auto *value = B->CreateLoad(type->get_ty(),
                         fn_->get_arg(iarg++));
                 B->CreateStore(value, alloca);
-                args_.push_back(alloca);
                 break;
             }
         }
@@ -157,7 +197,8 @@ llvm::Value *State::get_scratch(Type *type)
 
 llvm::Value *State::get_arg(unsigned index) const
 {
-    return args_.at(index);
+    return fn_->get_arg(index);
+//TODO    return args_.at(index);
 }
 
 static void add_abi_args(Context &X, State &state, llvm::Value *value, Type &type, AbiInfo info, std::vector<llvm::Value *> &out, std::vector<llvm::AttributeSet> &attrs)

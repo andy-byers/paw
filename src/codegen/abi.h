@@ -45,34 +45,34 @@ public:
     bool is_memory() const { return kind == Kind::MEMORY; }
 };
 
-struct ArgInfo {
-    enum class Kind {
-        EMPTY,
-
-        // object is passed and returned by value
-        VALUE,
-
-        // same as `VALUE`, but expands into multiple parameters (`.param_ty` contains a
-        // structure type with fields corresponding to expanded parameters)
-        EXPAND,
-
-        // object is passed and returned indirectly (`.param_ty = ptr` and `.return_ty = void`,
-        // caller is expected to invoke `sret` machinery to return values of this type)
-        MEMORY,
-    } kind;
-
-    llvm::Type *return_ty;
-    llvm::Type *param_ty;
-
-    struct {
-        bool requires_byval = false;
-        llvm::MaybeAlign alignment = {};
-    } m;
-
-    bool is_value() const { return kind == Kind::VALUE; }
-    bool is_expand() const { return kind == Kind::EXPAND; }
-    bool is_memory() const { return kind == Kind::MEMORY; }
-};
+//struct ArgInfo {
+//    enum class Kind {
+//        EMPTY,
+//
+//        // object is passed and returned by value
+//        VALUE,
+//
+//        // same as `VALUE`, but expands into multiple parameters (`.param_ty` contains a
+//        // structure type with fields corresponding to expanded parameters)
+//        EXPAND,
+//
+//        // object is passed and returned indirectly (`.param_ty = ptr` and `.return_ty = void`,
+//        // caller is expected to invoke `sret` machinery to return values of this type)
+//        MEMORY,
+//    } kind;
+//
+//    llvm::Type *return_ty;
+//    llvm::Type *param_ty;
+//
+//    struct {
+//        bool requires_byval = false;
+//        llvm::MaybeAlign alignment = {};
+//    } m;
+//
+//    bool is_value() const { return kind == Kind::VALUE; }
+//    bool is_expand() const { return kind == Kind::EXPAND; }
+//    bool is_memory() const { return kind == Kind::MEMORY; }
+//};
 
 struct AbiFnInfo {
     std::vector<AbiInfo> param_info;

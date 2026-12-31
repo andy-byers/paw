@@ -65,6 +65,8 @@ public:
 
     llvm::Value *get_arg(unsigned index) const;
 
+    void write_args_to_locals(llvm::Value *const *locals) const;
+
     llvm::Value *get_scratch(llvm::Type *type);
     llvm::Value *get_scratch(Type *type);
 

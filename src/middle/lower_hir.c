@@ -237,7 +237,7 @@ static struct MirPlace lower_rvalue(struct HirVisitor *V, struct HirExpr *expr);
 static struct MirPlace lower_lvalue(struct HirVisitor *V, struct HirExpr *expr);
 static struct MirPlace lower_path_expr(struct HirVisitor *V, struct HirPathExpr *e);
 
-static struct MirPlace addr_of(struct FunctionState *fs, struct MirPlace place, enum IrMutability mut);
+static struct MirPlace addr_of(struct FunctionState *fs, struct SourceSpan span, struct MirPlace place, enum IrMutability mut);
 static struct MirPlace new_register(struct FunctionState *fs, IrType *type);
 static struct MirInstruction *add_instruction(struct FunctionState *fs, struct MirInstruction *instr);
 
@@ -266,19 +266,43 @@ static void move_to(struct FunctionState *fs, struct SourceSpan span, struct Mir
     NEW_INSTR(fs, move, span, to, from);
 }
 
+static paw_Bool is_lvalue_expr(struct FunctionState *fs, struct HirExpr *expr)
+{
+    if (HirIsSelector(expr) || HirIsIndex(expr))
+        return PAW_TRUE;
+    if (!HirIsPathExpr(expr))
+        return PAW_FALSE;
+    struct HirPath const path = HirGetPathExpr(expr)->path;
+    return path.kind == HIR_PATH_LOCAL
+        || path.kind == HIR_PATH_UPVALUE;
+}
+
+static struct MirPlace discharge_to_local(struct FunctionState *fs, struct MirPlace place, IrType *type);
+
 static struct MirPlace self_arg(struct FunctionState *fs, struct HirExpr *expr, IrType *param_type)
 {
-    struct MirPlace arg = lower_lvalue(fs->L->V, expr);
+    struct HirVisitor *V = fs->L->V;
     struct IrAdjustments ads = ir_adjustments_for(fs->C, expr->hdr.id);
-    ads.num_derefs += HirIsSelector(expr) || HirIsIndex(expr);
+
+    struct MirPlace arg;
+    if (is_lvalue_expr(fs, expr)) {
+        arg = lower_lvalue(V, expr);
+        ++ads.num_derefs;
+    } else {
+        arg = lower_rvalue(V, expr);
+    }
+
     if (ads.num_derefs > 0 && ads.has_ref) {
         ads.has_ref = PAW_FALSE;
         --ads.num_derefs;
     }
+
     for (int i = 0; i < ads.num_derefs; ++i)
         arg = load_from(fs, NODE_SPAN(expr), arg);
+
     if (ads.has_ref)
-        arg = addr_of(fs, arg, ads.ref_mut);
+        arg = discharge_to_local(fs, arg, NULL);
+//TODO        arg = addr_of(fs, NODE_SPAN(expr), arg, ads.ref_mut);
     return arg;
 }
 
@@ -509,19 +533,95 @@ static struct MirInstruction *add_instruction(struct FunctionState *fs, struct M
     return instr;
 }
 
-static struct MirPlace addr_of(struct FunctionState *fs, struct MirPlace place, enum IrMutability mut)
+static struct MirPlace set_local(struct FunctionState *fs, struct HirIdent ident, NodeId id, struct MirPlace place)
+{
+    LocalMap_insert(fs->mapping, id, place.r);
+    VarStack_push(fs->stack, (struct LocalVar){
+        .index = fs->nlocals,
+        .depth = fs->bs->depth,
+        .name = ident.name,
+        .r = place,
+        .fs = fs,
+    });
+    ++fs->nlocals;
+    return place;
+}
+
+static struct MirPlace alloc_local(struct FunctionState *fs, struct HirIdent ident, NodeId id, IrType *type)
+{
+    paw_assert(type != NULL);
+    int const index = fs->mir->registers->count;
+    MirLocalDataList_push(fs->mir->locals,
+        (struct MirLocalData){
+            .is_captured = PAW_FALSE,
+            .type = type,
+            .name = ident.name,
+            .span = ident.span,
+        });
+    MirRegisterDataList_push(fs->mir->registers,
+        (struct MirRegisterData){
+            .is_captured = PAW_FALSE,
+            .type = new_ptr(fs, type, IR_MUTABLE),
+            .name = ident.name,
+            .span = ident.span,
+        });
+    struct MirPlace const output = {
+        .kind = MIR_PLACE_REGISTER,
+        .span = ident.span,
+        .r.value = index,
+    };
+
+    {
+        // add 'AllocLocal' instruction at the end of the entry basic block (before the terminator)
+        MirInstruction *alloc = mir_new_alloc_local(fs->mir, ident.span, ident.name, output);
+        struct MirBlockData const *entry = MirBlockDataList_first(fs->mir->blocks);
+        if (MirInstructionList_len(entry->instructions) > 0) {
+            MirInstruction *term = MirInstructionList_last(entry->instructions);
+            MirInstructionList_pop(entry->instructions);
+            MirInstructionList_push(entry->instructions, alloc);
+            MirInstructionList_push(entry->instructions, term);
+        } else {
+            MirInstructionList_push(entry->instructions, alloc);
+        }
+    }
+
+    return set_local(fs, ident, id, output);
+//TODO    struct MirPlace const output = new_named_register(fs, ident.name, new_ptr(fs, type, IR_MUTABLE), ident.span);
+//TODO    return set_local(fs, ident, id, output);
+}
+
+//TODO static struct MirPlace set_anon_local(struct FunctionState *fs, struct SourceSpan span, struct MirPlace place)
+//TODO {
+//TODO     return set_local(fs,
+//TODO             (struct HirIdent){
+//TODO                 .name = pawP_format_string(fs->C, "(local%d)", fs->nlocals),
+//TODO                 .span = span,
+//TODO             }, INVALID_NODE_ID, place);
+//TODO }
+
+static struct MirPlace alloc_anon_local(struct FunctionState *fs, struct SourceSpan span, IrType *type)
+{
+    return alloc_local(fs,
+            (struct HirIdent){
+                .name = pawP_format_string(fs->C, "(local%d)", fs->nlocals),
+                .span = span,
+            }, INVALID_NODE_ID, type);
+}
+
+static struct MirPlace discharge_to_local(struct FunctionState *fs, struct MirPlace place, IrType *type)
+{
+    if (type == NULL) type = mir_place_type(fs->mir, place);
+    struct MirPlace const local = alloc_anon_local(fs, place.span, type);
+    store_to(fs, place.span, place, local);
+    return local;
+}
+
+static struct MirPlace addr_of(struct FunctionState *fs, struct SourceSpan span, struct MirPlace place, enum IrMutability mut)
 {
     IrType *type = mir_place_type(fs->mir, place);
-    if (place.kind == MIR_PLACE_CONSTANT) {
+    if (place.kind == MIR_PLACE_CONSTANT)
         // spill rvalues to memory so we have an address to use
-        struct HirIdent const ident = {
-            .name = SCAN_STR(fs->C, "(temporary)"),
-            .span = place.span,
-        };
-        struct MirPlace local = alloc_local(fs, ident, INVALID_NODE_ID, type);
-        move_to(fs, place.span, place, local);
-        place = local;
-    }
+        place = discharge_to_local(fs, place, type);
     struct MirPlace const addr = new_register(fs, new_ptr(fs, type, mut));
     NEW_INSTR(fs, addr_of, place.span, place, addr);
     return addr;
@@ -626,11 +726,12 @@ static void drop_if_necessary(struct FunctionState *fs, struct MirPlace p, IrTyp
 static void drop_locals(struct FunctionState *fs, struct BlockState *bs)
 {
     for (int i = fs->nlocals - 1; i >= bs->nvars; --i) {
-        if (i == 0) return; // never drop return value
+        if (i == 0) break; // never drop return value
         struct LocalVar const var = VarStack_get(fs->stack, fs->level + i);
         paw_assert(var.depth == bs->depth);
-        IrType *type = mir_place_type(fs->mir, var.r);
-        drop_if_necessary(fs, var.r, type);
+        // TODO: if local not 'mut', move to mutable anon local first?
+        struct MirLocalData const local = MirLocalDataList_get(fs->mir->locals, var.index);
+        drop_if_necessary(fs, var.r, local.type);
     }
 }
 
@@ -661,44 +762,6 @@ static void leave_block(struct FunctionState *fs)
     fs->bs = bs->outer;
 }
 
-static struct MirPlace set_local(struct FunctionState *fs, struct HirIdent ident, NodeId id, struct MirPlace place)
-{
-    LocalMap_insert(fs->mapping, id, place.r);
-    VarStack_push(fs->stack, (struct LocalVar){
-        .index = fs->nlocals,
-        .depth = fs->bs->depth,
-        .name = ident.name,
-        .r = place,
-        .fs = fs,
-    });
-    ++fs->nlocals;
-    return place;
-}
-
-static struct MirPlace alloc_local(struct FunctionState *fs, struct HirIdent ident, NodeId id, IrType *type)
-{
-    struct MirPlace const output = new_named_register(fs, ident.name, type, ident.span);
-    return set_local(fs, ident, id, output);
-}
-
-static struct MirPlace set_anon_local(struct FunctionState *fs, struct SourceSpan span, struct MirPlace place)
-{
-    return set_local(fs,
-            (struct HirIdent){
-                .name = pawP_format_string(fs->C, "(local%d)", fs->nlocals),
-                .span = span,
-            }, INVALID_NODE_ID, place);
-}
-
-static struct MirPlace alloc_anon_local(struct FunctionState *fs, struct SourceSpan span, IrType *type)
-{
-    return alloc_local(fs,
-            (struct HirIdent){
-                .name = pawP_format_string(fs->C, "(local%d)", fs->nlocals),
-                .span = span,
-            }, INVALID_NODE_ID, type);
-}
-
 static struct MirPlace unit_literal(struct FunctionState *fs, struct SourceSpan span)
 {
     MirConstant const k = new_const_value(fs, (union IrValue){0}, ir_new_unit(fs->C));
@@ -712,7 +775,8 @@ static struct MirPlace never_place(struct FunctionState *fs, struct SourceSpan s
 
 struct MirInstruction *terminate_return(struct FunctionState *fs, struct SourceSpan span, struct MirPlace value)
 {
-    move_to(fs, span, value, fs->ret);
+    store_to(fs, span, value, fs->ret);
+//TODO    move_to(fs, span, value, fs->ret);
     add_edge(fs, fs->current, fs->exit);
     return terminate_goto(fs, span);
 }
@@ -792,14 +856,19 @@ static struct MirPlace auto_deref_object(struct FunctionState *fs, struct MirPla
             place = load_from(fs, place.span, place);
         }
     }
+    if (!IrIsPtr(mir_place_type(fs->mir, place))) {
+        return discharge_to_local(fs, place, NULL);
+//TODO        place = addr_of(fs, place.span, place, IR_MUTABLE); // TODO
+    }
     return place;
 }
 
 static struct MirPlace select_field(struct FunctionState *fs, struct MirPlace object, int field, int discr, IrType *result)
 {
     IrType *object_type = mir_place_type(fs->mir, object);
-    enum IrMutability const mut = IrIsPtr(object_type)
-        ? IrGetPtr(object_type)->mut : IR_IMMUTABLE;
+    enum IrMutability const mut = IrGetPtr(object_type)->mut;
+//TODO    enum IrMutability const mut = IrIsPtr(object_type)
+//TODO        ? IrGetPtr(object_type)->mut : IR_IMMUTABLE;
 
     struct MirPlace const output = new_register(fs, new_ptr(fs, result, mut));
     object = auto_deref_object(fs, object);
@@ -876,12 +945,24 @@ static paw_Bool visit_let_stmt(struct HirVisitor *V, struct HirLetStmt *s)
     if (s->init != NULL) {
         struct MirPlace const init = lower_rvalue(V, s->init);
         struct MirPlace const local = alloc_local(fs, p->ident, p->id, type);
-        move_to(fs, p->span, init, local);
+        store_to(fs, p->span, init, local);
+//TODO        move_to(fs, p->span, init, local);
     } else {
         // create an uninitialized virtual register to hold the variable
         alloc_local(fs, p->ident, p->id, type);
     }
     return PAW_FALSE;
+}
+
+static struct MirPlace construct_aggregate(struct HirVisitor *V, struct SourceSpan span, IrType *type, MirPlaceList *fields, int discr)
+{
+    struct LowerHir *L = V->ud;
+    struct FunctionState *fs = L->fs;
+
+    struct MirPlace const temp = alloc_anon_local(fs, span, type);
+    struct MirPlace const output = new_register(fs, type);
+    NEW_INSTR(fs, aggregate, span, fields, temp, output, discr);
+    return output;
 }
 
 static struct MirPlace lower_tuple_lit(struct HirVisitor *V, struct HirLiteralExpr *e)
@@ -894,16 +975,20 @@ static struct MirPlace lower_tuple_lit(struct HirVisitor *V, struct HirLiteralEx
     MirPlaceList *elems = MirPlaceList_new(ALLOCATOR_OF(fs->mir));
     LIST_ENUMERATE (e->tuple.elems, index, pexpr) {
         IrType *elem_type = GET_NODE_TYPE(fs->C, *pexpr);
-        struct MirPlace const expr = lower_rvalue(V, *pexpr);
-        struct MirPlace const elem = new_register(fs, elem_type);
-        move_to(fs, expr.span, expr, elem);
+        struct MirPlace const elem = lower_rvalue(V, *pexpr);
         MirPlaceList_push(elems, elem);
+//TODO        struct MirPlace const expr = lower_rvalue(V, *pexpr);
+//TODO        struct MirPlace const elem = new_register(fs, elem_type);
+//TODO        move_to(fs, expr.span, expr, elem);
+//TODO        MirPlaceList_push(elems, elem);
     }
 
-    struct MirPlace const output = new_register(fs, get_type(L, e->id));
-    NEW_INSTR(fs, aggregate, e->span, elems, output, 0);
+//TODO    struct MirPlace const output = new_register(fs, get_type(L, e->id));
+//TODO    NEW_INSTR(fs, aggregate, e->span, elems, output, 0);
+//TODO
+//TODO    return output;
 
-    return output;
+    return construct_aggregate(V, e->span, get_type(L, e->id), elems, 0);
 }
 
 static struct MirPlace lower_composite_lit(struct HirVisitor *V, struct HirLiteralExpr *e)
@@ -918,17 +1003,21 @@ static struct MirPlace lower_composite_lit(struct HirVisitor *V, struct HirLiter
         LIST_FOREACH (e->composite.items, pexpr) {
             IrType *elem_type = GET_NODE_TYPE(fs->C, *pexpr);
             struct HirFieldExpr const *e = HirGetFieldExpr(*pexpr);
-            struct MirPlace const expr = lower_rvalue(V, e->value);
-            struct MirPlace const field = new_register(fs, elem_type);
-            move_to(fs, expr.span, expr, field);
+            struct MirPlace const field = lower_rvalue(V, e->value);
             MirPlaceList_push(fields, field);
+//TODO            struct MirPlace const expr = lower_rvalue(V, e->value);
+//TODO            struct MirPlace const field = new_register(fs, elem_type);
+//TODO            move_to(fs, expr.span, expr, field);
+//TODO            MirPlaceList_push(fields, field);
         }
     }
 
-    struct MirPlace const output = new_register(fs, get_type(L, e->id));
-    NEW_INSTR(fs, aggregate, e->span, fields, output, 0);
+//TODO    struct MirPlace const output = new_register(fs, get_type(L, e->id));
+//TODO    NEW_INSTR(fs, aggregate, e->span, fields, output, 0);
+//TODO
+//TODO    return output;
 
-    return output;
+    return construct_aggregate(V, e->span, get_type(L, e->id), fields, 0);
 }
 
 static struct MirPlace lower_array_lit(struct HirVisitor *V, struct HirLiteralExpr *e)
@@ -941,10 +1030,12 @@ static struct MirPlace lower_array_lit(struct HirVisitor *V, struct HirLiteralEx
     MirPlaceList *elems = MirPlaceList_new(ALLOCATOR_OF(fs->mir));
     MirPlaceList_reserve(elems, e->array.elems->count);
     LIST_XFOREACH (e->array.elems, struct HirExpr *const, p) {
-        struct MirPlace const expr = lower_rvalue(V, *p);
-        struct MirPlace const elem = new_register(fs, elem_type);
-        move_to(fs, expr.span, expr, elem);
+        struct MirPlace const elem = lower_rvalue(V, *p);
         MirPlaceList_push(elems, elem);
+//TODO        struct MirPlace const expr = lower_rvalue(V, *p);
+//TODO        struct MirPlace const elem = new_register(fs, elem_type);
+//TODO        move_to(fs, expr.span, expr, elem);
+//TODO        MirPlaceList_push(elems, elem);
     }
 
     struct MirPlace const output = new_register(fs, array_type);
@@ -994,24 +1085,29 @@ static struct MirPlace lower_logical_expr(struct HirVisitor *V, struct HirLogica
     terminate_goto(fs, e->span);
     set_current_bb(fs, test_bb);
 
-    struct MirPlace const result = new_register(fs,
+    struct MirPlace const result = alloc_anon_local(fs, e->span,
             get_builtin_type(L, BUILTIN_BOOL));
+//TODO    struct MirPlace const result = new_register(fs,
+//TODO            get_builtin_type(L, BUILTIN_BOOL));
     struct MirPlace const first = lower_rvalue(V, e->lhs);
     add_edge(fs, current_bb(fs), e->is_and ? rhs_bb : lhs_bb); // "then" block
     add_edge(fs, current_bb(fs), e->is_and ? lhs_bb : rhs_bb); // "else" block
     terminate_branch(fs, e->span, first);
 
     set_current_bb(fs, lhs_bb);
-    move_to(fs, NODE_SPAN(e->lhs), first, result);
+    store_to(fs, NODE_SPAN(e->lhs), first, result);
+//TODO    move_to(fs, NODE_SPAN(e->lhs), first, result);
     set_goto_edge(fs, e->span, after_bb);
 
     set_current_bb(fs, rhs_bb);
     struct MirPlace const second = lower_rvalue(V, e->rhs);
-    move_to(fs, NODE_SPAN(e->rhs), second, result);
+    store_to(fs, NODE_SPAN(e->rhs), second, result);
+//TODO    move_to(fs, NODE_SPAN(e->rhs), second, result);
     set_goto_edge(fs, e->span, after_bb);
 
     set_current_bb(fs, after_bb);
-    return result;
+    return load_from(fs, e->span, result);
+//TODO    return result;
 }
 
 static struct MirPlace lower_unit_struct(struct HirVisitor *V, struct HirPathExpr *e)
@@ -1019,10 +1115,12 @@ static struct MirPlace lower_unit_struct(struct HirVisitor *V, struct HirPathExp
     struct LowerHir *L = V->ud;
     struct FunctionState *fs = L->fs;
 
-    struct MirPlace const output = new_register(fs, get_type(L, e->id));
-    NEW_INSTR(fs, aggregate, e->span, MirPlaceList_new(ALLOCATOR_OF(fs->mir)), output, 0);
-
-    return output;
+//    struct MirPlace const output = new_register(fs, get_type(L, e->id));
+//    NEW_INSTR(fs, aggregate, e->span, MirPlaceList_new(ALLOCATOR_OF(fs->mir)), output, 0);
+//
+//    return output;
+    MirPlaceList *fields = MirPlaceList_new(ALLOCATOR_OF(fs->mir));
+    return construct_aggregate(V, e->span, get_type(L, e->id), fields, 0);
 }
 
 static struct MirPlace lower_simple_variant(struct HirVisitor *V, struct HirPathExpr *e, int discr)
@@ -1030,13 +1128,15 @@ static struct MirPlace lower_simple_variant(struct HirVisitor *V, struct HirPath
     struct LowerHir *L = V->ud;
     struct FunctionState *fs = L->fs;
 
-    IrType *enum_type = get_type(L, e->id);
+//TODO    IrType *enum_type = get_type(L, e->id);
     MirPlaceList *fields = MirPlaceList_new(ALLOCATOR_OF(fs->mir));
 
-    struct MirPlace const output = new_register(fs, enum_type);
-    NEW_INSTR(fs, aggregate, e->span, fields, output, discr);
+//TODO    struct MirPlace const output = new_register(fs, enum_type);
+//TODO    NEW_INSTR(fs, aggregate, e->span, fields, output, discr);
+//TODO
+//TODO    return output;
 
-    return output;
+    return construct_aggregate(V, e->span, get_type(L, e->id), fields, discr);
 }
 
 // Routine for lowering a global constant
@@ -1170,9 +1270,10 @@ static struct MirSwitchArmList *allocate_switch_arms(struct FunctionState *fs, M
 static struct MirPlace option_try_error(struct FunctionState *fs, struct SourceSpan span)
 {
     MirPlaceList *fields = MirPlaceList_new(ALLOCATOR_OF(fs->mir));
-    struct MirPlace const output = new_register(fs, fs->result);
-    NEW_INSTR(fs, aggregate, span, fields, output, PAW_OPTION_NONE);
-    return output;
+//TODO    struct MirPlace const output = new_register(fs, fs->result);
+//TODO    NEW_INSTR(fs, aggregate, span, fields, output, PAW_OPTION_NONE);
+//TODO    return output;
+    return construct_aggregate(fs->L->V, span, fs->result, fields, PAW_OPTION_NONE);
 }
 
 static struct MirPlace result_try_error(struct FunctionState *fs, struct SourceSpan span, struct MirPlace object, NodeId expr_id)
@@ -1196,10 +1297,12 @@ static struct MirPlace result_try_error(struct FunctionState *fs, struct SourceS
     MirPlaceList *fields = MirPlaceList_new(ALLOCATOR_OF(fs->mir));
     MirPlaceList_push(fields, error2);
 
-    struct MirPlace const output = new_register(fs, fs->result);
-    NEW_INSTR(fs, aggregate, span, fields, output, PAW_RESULT_ERR);
+//TODO    struct MirPlace const output = new_register(fs, fs->result);
+//TODO    NEW_INSTR(fs, aggregate, span, fields, output, PAW_RESULT_ERR);
+//TODO
+//TODO    return output;
 
-    return output;
+    return construct_aggregate(fs->L->V, span, fs->result, fields, PAW_RESULT_ERR);
 }
 
 // Given a try expression `x?`, this function performs the following
@@ -1221,7 +1324,7 @@ static struct MirPlace lower_try_expr(struct HirVisitor *V, struct HirTryExpr *e
     struct SourceSpan const expr_span = SourceSpan_from_ref(
             pawSrc_create_ref(L->C, e->span), SPAN_REF_QUESTION_MARK);
 
-    struct MirPlace const object = lower_rvalue(V, e->target);
+    struct MirPlace const object = lower_lvalue(V, e->target);
     struct MirPlace const discr = emit_get_discr(fs, expr_span, object);
 
     MirBlock const input_bb = current_bb(fs);
@@ -1302,13 +1405,14 @@ static enum MirBinaryOpKind as_mir_binop(enum BinaryOp binop)
 // TODO handle address of global/constant
 static struct MirPlace lower_addrof_expr(struct HirVisitor *V, struct HirAddrOfExpr *e)
 {
-    struct LowerHir *L = V->ud;
-    struct FunctionState *fs = L->fs;
-
-    struct MirPlace const input = lower_lvalue(V, e->target);
-    if (HirIsSelector(e->target) || HirIsIndex(e->target))
-        return input;
-    return addr_of(fs, input, (enum IrMutability)e->mut);
+    return lower_lvalue(V, e->target);
+//TODO    struct LowerHir *L = V->ud;
+//TODO    struct FunctionState *fs = L->fs;
+//TODO
+//TODO    struct MirPlace const input = lower_lvalue(V, e->target);
+//TODO    if (HirIsSelector(e->target) || HirIsIndex(e->target))
+//TODO        return input;
+//TODO    return addr_of(fs, e->span, input, (enum IrMutability)e->mut);
 }
 
 static void lower_unop_method(struct FunctionState *fs, struct MirPlace output, struct MirPlace value, IrType *method, struct SourceSpan span)
@@ -1382,10 +1486,10 @@ static void lower_comparison_method(struct FunctionState *fs, struct MirPlace ou
 {
     struct MirPlace left = auto_deref_object(fs, lhs);
     struct MirPlace right = auto_deref_object(fs, rhs);
-    if (!IrIsPtr(mir_place_type(fs->mir, left)))
-        left = addr_of(fs, left, IR_IMMUTABLE);
-    if (!IrIsPtr(mir_place_type(fs->mir, right)))
-        right = addr_of(fs, right, IR_IMMUTABLE);
+//TODO    if (!IrIsPtr(mir_place_type(fs->mir, left)))
+//TODO        left = addr_of(fs, span, left, IR_IMMUTABLE);
+//TODO    if (!IrIsPtr(mir_place_type(fs->mir, right)))
+//TODO        right = addr_of(fs, span, right, IR_IMMUTABLE);
 
     struct MirPlace const fn = new_register(fs, method);
     NEW_INSTR(fs, global, span, fn);
@@ -1590,14 +1694,17 @@ static struct MirPlace lower_variant_constructor(struct HirVisitor *V, struct Hi
     struct HirExpr *const *pexpr;
     LIST_FOREACH (e->args, pexpr) {
         IrType *field_type = GET_NODE_TYPE(L->C, *pexpr);
-        struct MirPlace const expr = lower_rvalue(V, *pexpr);
-        struct MirPlace const field = new_register(fs, field_type);
-        move_to(fs, expr.span, expr, field);
+        struct MirPlace const field = lower_rvalue(V, *pexpr);
         MirPlaceList_push(fields, field);
+//TODO        struct MirPlace const expr = lower_rvalue(V, *pexpr);
+//TODO        struct MirPlace const field = new_register(fs, field_type);
+//TODO        move_to(fs, expr.span, expr, field);
+//TODO        MirPlaceList_push(fields, field);
     }
-    struct MirPlace const output = new_register(fs, get_type(L, e->id));
-    NEW_INSTR(fs, aggregate, e->span, fields, output, d->index);
-    return output;
+//TODO    struct MirPlace const output = new_register(fs, get_type(L, e->id));
+//TODO    NEW_INSTR(fs, aggregate, e->span, fields, output, d->index);
+//TODO    return output;
+    return construct_aggregate(V, e->span, get_type(L, e->id), fields, d->index);
 }
 
 static struct MirPlace lower_callee_and_args(struct HirVisitor *V, struct HirExpr *callee, struct HirExprList *args_in, MirPlaceList *args_out)
@@ -1629,10 +1736,12 @@ static struct MirPlace lower_callee_and_args(struct HirVisitor *V, struct HirExp
     struct HirExpr *const *pexpr;
     LIST_ENUMERATE (args_in, offset, pexpr) {
         IrType *arg_type = GET_NODE_TYPE(L->C, *pexpr);
-        struct MirPlace const arg_in = lower_rvalue(L->V, *pexpr);
-        struct MirPlace const arg_out = new_register(fs, arg_type);
-        move_to(fs, arg_in.span, arg_in, arg_out);
-        MirPlaceList_push(args_out, arg_out);
+        struct MirPlace const arg = lower_rvalue(L->V, *pexpr);
+        MirPlaceList_push(args_out, arg);
+//TODO        struct MirPlace const arg_in = lower_rvalue(L->V, *pexpr);
+//TODO        struct MirPlace const arg_out = new_register(fs, arg_type);
+//TODO        move_to(fs, arg_in.span, arg_in, arg_out);
+//TODO        MirPlaceList_push(args_out, arg_out);
     }
 
     return target;
@@ -1692,7 +1801,7 @@ lower_lhs(struct HirVisitor *V, struct HirExpr *lhs, struct MirPlace *result)
         *result = lower_lvalue(V, lhs);
     } else {
         *result = lower_lvalue(V, lhs);
-        return LHS_VALUE;
+//TODO        return LHS_VALUE;
     }
     return LHS_POINTER;
 }
@@ -1704,7 +1813,8 @@ static void write_to_lhs(struct FunctionState *fs, struct SourceSpan span, struc
         case LHS_VALUE:
             if (!mir_place_equals(fs->mir, lhs, rhs))
                 drop_if_necessary(fs, lhs, lhs_type);
-            move_to(fs, span, rhs, lhs);
+            store_to(fs, span, rhs, lhs);
+//TODO            move_to(fs, span, rhs, lhs);
             break;
         case LHS_POINTER:
             drop_if_necessary(fs, lhs, ir_deref(lhs_type));
@@ -1751,7 +1861,7 @@ static struct MirPlace lower_block(struct HirVisitor *V, struct HirBlock *e)
     struct FunctionState *fs = L->fs;
 
     IrType *result_type = get_type(L, e->id);
-    struct MirPlace const result = new_register(fs, result_type);
+//TODO    struct MirPlace const result = new_register(fs, result_type);
 
     struct BlockState bs;
     enter_block(fs, &bs, e->span, PAW_FALSE);
@@ -1767,10 +1877,11 @@ static struct MirPlace lower_block(struct HirVisitor *V, struct HirBlock *e)
         paw_assert(IrIsUnit(result_type));
         temp = unit_literal(fs, e->span);
     }
-    move_to(fs, e->span, temp, result);
+//TODO    move_to(fs, e->span, temp, result);
 
     leave_block(fs);
-    return result;
+    return temp;
+//TODO    return result;
 }
 
 static struct MirPlace lower_loop_expr(struct HirVisitor *V, struct HirLoopExpr *e)
@@ -1869,15 +1980,17 @@ static struct MirPlace get_binding_reg(struct FunctionState *fs, struct Binding 
 
 static void declare_match_bindings(struct FunctionState *fs, struct BindingList *bindings)
 {
-    struct Binding const *pb;
-    LIST_FOREACH(bindings, pb) {
-        struct MirPlace place = get_binding_reg(fs, *pb);
+    LIST_XFOREACH(bindings, struct Binding const, bp) {
+        struct MirPlace const place = get_binding_reg(fs, *bp);
         struct HirIdent const ident = {
-            .span = pb->var.span,
-            .name = pb->name,
+            .span = bp->var.span,
+            .name = bp->name,
         };
 
-        set_local(fs, ident, pb->id, place);
+        IrType *type = bp->var.deref ? ir_deref(bp->var.type) : bp->var.type;
+        struct MirPlace const local = alloc_local(fs, ident, bp->id, type);
+        store_to(fs, ident.span, place, local);
+//TODO        set_local(fs, ident, pb->id, place);
     }
 }
 
@@ -1917,7 +2030,7 @@ static void visit_guard(struct HirVisitor *V, struct Decision *d, struct MirPlac
     set_current_bb(fs, then_bb);
     lower_match_body(V, d->guard.body, result);
 
-    leave_block(fs); // TODO
+    leave_block(fs);
 
     set_goto_edge(fs, span, join_bb);
 
@@ -1942,7 +2055,8 @@ static void lower_match_body(struct HirVisitor *V, struct MatchBody body, struct
     declare_match_bindings(fs, body.bindings);
 
     struct MirPlace const r = lower_rvalue(V, body.result);
-    move_to(fs, NODE_SPAN(body.result), r, result);
+//TODO    move_to(fs, NODE_SPAN(body.result), r, result);
+    store_to(fs, NODE_SPAN(body.result), r, result);
     MatchResults_insert(ms->results, body.result->hdr.id,
         (struct MatchResult){
             .bindings = body.bindings,
@@ -1967,8 +2081,9 @@ static void allocate_match_vars(struct FunctionState *fs, struct MirPlace object
     struct MatchVar const *pv;
     LIST_ENUMERATE (mc.vars, index, pv) {
         struct MirPlace const field_ptr = select_field(fs, object, index, discr, pv->type);
-        struct MirPlace const local = set_anon_local(fs, object.span, field_ptr);
-        map_var_to_reg(fs, *pv, local, pv->deref);
+        map_var_to_reg(fs, *pv, field_ptr, pv->deref);
+//TODO        struct MirPlace const local = set_anon_local(fs, object.span, field_ptr);
+//TODO        map_var_to_reg(fs, *pv, local, pv->deref);
     }
 }
 
@@ -2164,19 +2279,19 @@ static struct MirPlace lower_match_expr(struct HirVisitor *V, struct HirMatchExp
 
     IrType *target_type = GET_NODE_TYPE(L->C, e->target);
     struct MirPlace const target = lower_rvalue(V, e->target);
-    struct MirPlace const discr = new_register(fs, target_type);
-    move_to(fs, target.span, target, discr);
+    struct MirPlace const discr = alloc_anon_local(fs, NODE_SPAN(e->target), target_type);
+    store_to(fs, target.span, target, discr);
 
-    // TODO: match on mut variable (use mutability of binding)
     struct MirPlace const result = alloc_anon_local(fs, e->span, get_type(L, e->id));
-    map_var_to_reg(fs, LIST_FIRST(ms.vars), addr_of(fs, discr, IR_IMMUTABLE), PAW_FALSE);
+    map_var_to_reg(fs, LIST_FIRST(ms.vars), discr, PAW_FALSE);
+//TODO    map_var_to_reg(fs, LIST_FIRST(ms.vars), addr_of(fs, e->span, discr, IR_IMMUTABLE), PAW_FALSE);
 
     visit_decision(V, d, result);
 
     leave_match(fs);
 
     NEW_INSTR(fs, kill, discr.span, discr);
-    return result;
+    return load_from(fs, e->span, result);
 }
 
 #define GENERATE_COMMON_CASES(V_, Expr_) \
@@ -2221,7 +2336,7 @@ static struct MirPlace lower_match_expr(struct HirVisitor *V, struct HirMatchExp
         default: \
             PAW_UNREACHABLE();
 
-static struct MirPlace lower_lvalue(struct HirVisitor *V, struct HirExpr *expr)
+static struct MirPlace lower_lvalue_(struct HirVisitor *V, struct HirExpr *expr)
 {
     switch (HIR_KINDOF(expr)) {
         case kHirSelector:
@@ -2234,6 +2349,18 @@ static struct MirPlace lower_lvalue(struct HirVisitor *V, struct HirExpr *expr)
 
         GENERATE_COMMON_CASES(V, expr);
     }
+}
+
+static struct MirPlace lower_lvalue(struct HirVisitor *V, struct HirExpr *expr)
+{
+    struct LowerHir *L = V->ud;
+    struct FunctionState *fs = L->fs;
+
+    struct MirPlace const result = lower_lvalue_(V, expr);
+    IrType *type = mir_place_type(fs->mir, result);
+    if (IrIsPtr(type)) return result;
+    return discharge_to_local(fs, result, type);
+
 }
 
 static struct MirPlace lower_rvalue(struct HirVisitor *V, struct HirExpr *expr)
@@ -2249,7 +2376,12 @@ static struct MirPlace lower_rvalue(struct HirVisitor *V, struct HirExpr *expr)
             return load_from(fs, NODE_SPAN(expr),
                     lower_index(V, HirGetIndex(expr)));
         case kHirPathExpr: {
-            return lower_path_expr(V, HirGetPathExpr(expr));
+            struct HirPathExpr *e = HirGetPathExpr(expr);
+            struct MirPlace const r = lower_path_expr(V, e);
+            if (e->path.kind == HIR_PATH_LOCAL
+                    || e->path.kind == HIR_PATH_UPVALUE)
+                return load_from(fs, NODE_SPAN(expr), r);
+            return r;
         }
 
         GENERATE_COMMON_CASES(V, expr);
@@ -2396,6 +2528,11 @@ static void lower_global_constant(struct LowerHir *L, struct HirConstDecl *d)
     struct HirModule *outer = L->pm;
     L->pm = &LIST_AT(L->hir->modules, d->did.modno);
 
+    if (P_ID_EQUALS(d->did, L->C->std_math_PI)) {
+        register_global_constant(L, d, (union IrValue){.f64 = M_PI},
+                ir_new_float(L->C, IR_FLOAT64));
+        return;
+    }
     if (P_ID_EQUALS(d->did, L->C->std_math_NAN)) {
         register_global_constant(L, d, (union IrValue){.f64 = NAN},
                 ir_new_float(L->C, IR_FLOAT64));

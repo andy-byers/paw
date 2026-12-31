@@ -8,10 +8,12 @@
 
 struct EvalCtx {
     struct Allocator a;
+    struct ValueTable *locals;
     struct ValueTable *values;
     struct Compiler *C;
     struct Pool *pool;
     struct Mir *mir;
+    int next_local;
 };
 
 DEFINE_LIST(ValueTable, union IrValue)
@@ -81,6 +83,11 @@ static IrValue get_const_value(struct EvalCtx *E, MirConstant k)
     return kdata->data->value.value;
 }
 
+static IrValue *next_local_addr(struct EvalCtx *E)
+{
+    return ValueTable_at(E->locals, E->next_local++);
+}
+
 static struct EvalStep evaluate_basic_block(struct EvalCtx *E, struct MirBlockData bb)
 {
     LIST_XFOREACH (bb.instructions, struct MirInstruction *const, pinstr) {
@@ -95,14 +102,21 @@ static struct EvalStep evaluate_basic_block(struct EvalCtx *E, struct MirBlockDa
                 *LVALUE(x->output) = RVALUE(x->target);
                 break;
             }
-//            case kMirLoad: {
-//                struct MirLoad const *x = MirGetLoad(*pinstr);
-//                break;
-//            }
-//            case kMirStore: {
-//                struct MirStore const *x = MirGetStore(*pinstr);
-//                break;
-//            }
+            case kMirAllocLocal: {
+                struct MirAllocLocal const *x = MirGetAllocLocal(*pinstr);
+                LVALUE(x->output)->p = next_local_addr(E);
+                break;
+            }
+            case kMirLoad: {
+                struct MirLoad const *x = MirGetLoad(*pinstr);
+                *LVALUE(x->output) = *(IrValue *)RVALUE(x->pointer).p;
+                break;
+            }
+            case kMirStore: {
+                struct MirStore const *x = MirGetStore(*pinstr);
+                *(IrValue *)RVALUE(x->pointer).p = RVALUE(x->value);
+                break;
+            }
 //            case kMirAddrOf: {
 //                struct MirAddrOf const *x = MirGetAddrOf(*pinstr);
 //                break;
@@ -244,6 +258,12 @@ static struct EvalStep evaluate_basic_block(struct EvalCtx *E, struct MirBlockDa
 static void initialize(struct EvalCtx *E)
 {
     struct Mir *mir = E->mir;
+
+    E->locals = ValueTable_new(ALLOCATOR_OF(E));
+    ValueTable_reserve(E->locals, mir->locals->count);
+    LIST_XFOREACH (mir->locals, struct MirLocalData const, p)
+        ValueTable_push(E->locals, (IrValue){0});
+
     E->values = ValueTable_new(ALLOCATOR_OF(E));
     ValueTable_reserve(E->values, mir->registers->count);
     LIST_XFOREACH (mir->registers, struct MirRegisterData const, p)
@@ -277,7 +297,7 @@ static IrValue clone_value_into(struct EvalCtx *E, struct Pool *pool, IrType *ty
 
 static IrValue save_return_value(struct EvalCtx *E)
 {
-    IrValue const r = ValueTable_first(E->values);
+    IrValue const r = ValueTable_first(E->locals);
     return clone_value_into(E, E->C->pool, E->mir->result_type, r);
 }
 
@@ -327,6 +347,7 @@ struct MirEvalResult mir_eval(struct Mir *mir)
             .pool = pool,
             .mir = mir,
             .C = C,
+            .next_local = 0,
         };
         initialize(&E);
         result = evaluate(&E);

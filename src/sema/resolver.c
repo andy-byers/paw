@@ -191,6 +191,8 @@ static void maybe_store_core_item(struct Resolver *R, NodeId module_id, Str cons
             R->C->std_math_NAN = did;
         } else if (pawS_eq(name, SCAN_STR(R->C, "INFINITY"))) {
             R->C->std_math_INFINITY = did;
+        } else if (pawS_eq(name, SCAN_STR(R->C, "PI"))) {
+            R->C->std_math_PI = did;
         }
     }
 }

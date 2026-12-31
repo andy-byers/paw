@@ -11,6 +11,13 @@ namespace paw::cg {
 
 namespace {
 
+bool is_dst(Type const &type)
+{
+    auto const &t = (PtrType const &)type;
+    return t.get_pointee_type() != NULL
+        && t.get_pointee_type()->is_dst();
+}
+
 struct Field {
     llvm::Type *type;
     uint64_t offset;
@@ -119,8 +126,10 @@ AbiInfo arg_info(Context &X, Type const &type)
         case Type::Kind::CHAR:
         case Type::Kind::INT:
         case Type::Kind::FLOAT:
-        case Type::Kind::PTR:
             return create_value(type.get_ty());
+        case Type::Kind::PTR:
+            return create_value(!is_dst(type) ? type.get_ty()
+                    : X.get_array_ty(X.get_isize_ty(), 2));
         case Type::Kind::STR:
         case Type::Kind::SLICE:
             PAW_UNREACHABLE();
@@ -322,13 +331,10 @@ AbiInfo arg_info(Context &X, Type const &type, RegisterInfo &regs)
         case Type::Kind::BOOL:
             DECREMENT_IF_NONZERO(regs.num_int_regs);
             return create_value(X.get_i8_ty());
-        case Type::Kind::PTR: {
-            PtrType const &t = (PtrType const &)type;
-            if (t.get_pointee_type() != nullptr
-                    && t.get_pointee_type()->is_dst())
+        case Type::Kind::PTR:
+            if (is_dst(type))
                 return composite_info(X, type.get_ty(), regs);
             // (fallthrough)
-        }
         case Type::Kind::CHAR:
         case Type::Kind::INT:
             DECREMENT_IF_NONZERO(regs.num_int_regs);

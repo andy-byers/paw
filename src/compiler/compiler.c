@@ -401,6 +401,7 @@ void pawP_startup(paw_Env *P, struct Compiler *C, struct DynamicMem *dm, Str con
         .dm = dm,
         .P = P,
 
+        .std_math_PI = INVALID_DECL_ID,
         .std_math_NAN = INVALID_DECL_ID,
         .std_math_INFINITY = INVALID_DECL_ID,
     };

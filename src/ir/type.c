@@ -1869,9 +1869,35 @@ static void print_value(struct Printer *P, IrValue value, IrType *type)
     } else if (IrIsChar(type)) {
         PRINT_CHAR(P, value.c);
     } else if (IrIsInt(type)) {
-        lib_add_int(ENV(P), P->buf, value.i64);
+        switch (IR_INT_KIND(type)) {
+            case IR_INT8:
+            case IR_UINT8:
+                lib_add_int(ENV(P), P->buf, value.i8);
+                break;
+            case IR_INT16:
+            case IR_UINT16:
+                lib_add_int(ENV(P), P->buf, value.i16);
+                break;
+            case IR_INT32:
+            case IR_UINT32:
+                lib_add_int(ENV(P), P->buf, value.i32);
+                break;
+            case IR_INT64:
+            case IR_UINT64:
+            case IR_ISIZE:
+            case IR_USIZE:
+                lib_add_int(ENV(P), P->buf, value.i64);
+                break;
+        }
     } else if (IrIsFloat(type)) {
-        lib_add_float(ENV(P), P->buf, value.f64);
+        switch (IR_FLOAT_KIND(type)) {
+            case IR_FLOAT32:
+                lib_add_float(ENV(P), P->buf, value.f32);
+                break;
+            case IR_FLOAT64:
+                lib_add_float(ENV(P), P->buf, value.f64);
+                break;
+        }
     } else if (IrIsPtr(type)) {
         struct IrType *pointee = ir_deref(type);
         if (IrIsString(pointee))

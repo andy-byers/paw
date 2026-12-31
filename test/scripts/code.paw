@@ -2,5 +2,276 @@
 
 #[test]
 pub fn test() {
+    use string_builder::Builder;
+    let mut b = Builder::new();
+    b.append_char('H').unwrap();
+
+    let s = b.string();
+    assert(s[0] == 'H');
+//    assert(s.as_slice().eq("H".as_slice()));
 }
 
+//use io;
+//use iter;
+//use list::List;
+//use ptr;
+//use string::String;
+//use string_builder;
+//
+//struct Droppable {
+//    tag: int64,
+//    tracker: *mut List<int64>,
+//}
+//
+//impl Drop for Droppable {
+//    fn drop(*mut self) {
+//        io::println("drop!");
+//        assert(self.tag != -1);
+//        self.tracker.push(self.tag).unwrap();
+//        self.tag = -1;
+//    }
+//}
+//
+//struct Test {
+//    tracker: List<int64>,
+//    num_droppables: usize,
+//}
+//
+//impl Test {
+//    pub fn new() -> Self {
+//        Self{tracker: List::new(), num_droppables: 0}
+//    }
+//
+//    pub fn create_droppable(*mut self) -> Droppable {
+//        self.num_droppables += 1;
+//        Droppable{
+//            tag: self.num_droppables as int64, 
+//            tracker: &mut self.tracker,
+//        }
+//    }
+//
+//    fn render_tracker<I: IntoIterator<Item = *int64>>(iter: I) -> String {
+//        let mut b = string_builder::Builder::new();
+//        b.append_char('[').unwrap();
+//        for (i, x) in iter::zip(0.., iter) {
+//            if i > 0 { b.append_slice(", ".as_slice()).unwrap(); }
+//            b.append(f"\{*x}".unwrap()).unwrap();
+//        }
+//        b.append_char(']').unwrap();
+//        b.string()
+//    }
+//
+//    pub fn assert_order<const N: usize>(*self, order: [int64; N]) {
+//        let mut ok = self.tracker.len() == N;
+//        if ok {
+//            for (x, y) in iter::zip(&self.tracker, &order) {
+//                if *x != *y { ok = false; }
+//            }
+//        }
+//        if !ok {
+//            io::println(&f"have: \{Self::render_tracker(&self.tracker)}".unwrap());
+//            io::println(&f"want: \{Self::render_tracker(&order)}".unwrap());
+//            panic("incorrect drop order\n");
+//        }
+//    }
+//}
+//
+//struct Struct {
+//    a: Droppable,
+//    b: Droppable,
+//    c: Droppable,
+//}
+//
+//impl Drop for Struct {
+//    fn drop(*mut self) {
+//        io::println("haiiiiiii");
+//        assert(false);
+//    }
+//}
+//
+//#[test]
+//pub fn test() {
+//    let mut test = Test::new();
+//    {
+//        io::println("haiiiiiii!!!");
+////        let x = Struct{
+////            a: test.create_droppable(),
+////            b: test.create_droppable(),
+////            c: test.create_droppable(),
+////        };
+//    }
+////    test.assert_order([3, 2, 1]);
+//}
+
+//enum Enum {
+//    First(Droppable),
+//    Second(Droppable, Droppable),
+//}
+//
+//#[test]
+//pub fn enum_variants_are_dropped() {
+//    let mut test = Test::new();
+//    {
+//        let a = Enum::First(test.create_droppable());
+//        let b = Enum::Second(test.create_droppable(), test.create_droppable());
+//    }
+//    test.assert_order([3, 2, 1]);
+//}
+//
+//#[test]
+//pub fn tuple_fields_are_dropped() {
+//    let mut test = Test::new();
+//    {
+//        let x = (
+//            test.create_droppable(),
+//            (
+//                test.create_droppable(),
+//                (
+//                    test.create_droppable(),
+//                    test.create_droppable(),
+//                ),
+//            ),
+//        );
+//    }
+//    test.assert_order([4, 3, 2, 1]);
+//}
+//
+//#[test]
+//pub fn array_elements_are_dropped() {
+//    let mut test = Test::new();
+//    {
+//        let a = [
+//            test.create_droppable(), 
+//            test.create_droppable(), 
+//            test.create_droppable(),
+//        ];
+//    }
+//    test.assert_order([3, 2, 1]);
+//}
+//
+//#[test]
+//pub fn list_elements_are_dropped() {
+//    let mut test = Test::new();
+//    {
+//        let mut x = List::new();
+//        x.push(test.create_droppable()).unwrap(); 
+//        x.push(test.create_droppable()).unwrap(); 
+//        x.push(test.create_droppable()).unwrap(); 
+//    }
+//    test.assert_order([3, 2, 1]);
+//}
+//
+//#[test]
+//pub fn iterator_behavior() {
+//    let mut test = Test::new();
+//    {
+//        let a = [
+//            test.create_droppable(), 
+//            test.create_droppable(), 
+//            test.create_droppable(),
+//            test.create_droppable(),
+//            test.create_droppable(),
+//        ];
+//        let mut iter = a.into_iter();
+//        let v1 = iter.next().unwrap();
+//        let v2 = iter.next().unwrap();
+//        let v3 = iter.next().unwrap();
+//        let iter = iter;
+//    }
+//    test.assert_order([4, 5, 3, 2, 1]);
+//}
+//
+//#[test]
+//pub fn array_elements_are_consumed_by_iterator() {
+//    let mut test = Test::new();
+//    {
+//        let a = [
+//            test.create_droppable(), 
+//            test.create_droppable(), 
+//            test.create_droppable(),
+//        ];
+//        for v in a {}
+//    }
+//    test.assert_order([1, 2, 3]);
+//}
+//
+//#[test]
+//pub fn list_elements_are_consumed_by_iterator() {
+//    let mut test = Test::new();
+//    {
+//        let mut x = List::new();
+//        x.push(test.create_droppable()).unwrap(); 
+//        x.push(test.create_droppable()).unwrap(); 
+//        x.push(test.create_droppable()).unwrap(); 
+//        for v in x {}
+//    }
+//    test.assert_order([1, 2, 3]);
+//}
+//
+//#[test]
+//pub fn drop_is_called_on_nested_fields() {
+//    let mut test = Test::new();
+//    {
+//        let a = (
+//            [
+//                Struct{
+//                    a: test.create_droppable(),
+//                    b: test.create_droppable(),
+//                    c: test.create_droppable(),
+//                },
+//            ],
+//            test.create_droppable(),
+//            test.create_droppable(),
+//        );
+//    }
+//    test.assert_order([5, 4, 3, 2, 1]);
+//}
+//
+//#[test]
+//pub fn unpack_enum_variants() {
+//    let mut defer = None;
+//    let mut test = Test::new();
+//    {
+//        // NOTE: `target` must not be dropped since it was destructured by-value
+//        let target = Enum::Second(test.create_droppable(), test.create_droppable());
+//        match target {
+//            Enum::First(a) => (),
+//            Enum::Second(a, b) => defer = Some(a),
+//        }
+//        let marker = test.create_droppable();
+//    }
+//    test.assert_order([2, 3]);
+//}
+//
+//#[test]
+//pub fn temporaries_are_dropped() {
+//    let mut test = Test::new();
+//    {
+//        test.create_droppable();
+//    }
+//    test.assert_order([1]);
+//}
+//
+//struct NoDrop;
+//
+//struct Container<T> {
+//    inner: T,
+//}
+//
+//#[test]
+//pub fn test_needs_drop() {
+//    assert(ptr::needs_drop::<Droppable>());
+//    assert(ptr::needs_drop::<Struct>());
+//    assert(ptr::needs_drop::<Container<Container<Struct>>>());
+//    assert(!ptr::needs_drop::<Container<NoDrop>>());
+//}
+
+// short_circuiting
+// drop
+// loop
+// closure
+// env_layout
+// match_indirect
+// close_loop_variable
+// builtin_impl
+// sort

@@ -24,9 +24,9 @@ static struct MirPlace new_register(struct Mir *mir, IrType *type)
     };
 }
 
-static IrType *new_ptr(struct DropGenerator *G, IrType *pointee, paw_Bool is_mut)
+static IrType *new_ptr(struct DropGenerator *G, IrType *pointee, enum IrMutability mut)
 {
-    return ir_new_ptr(G->C, pointee, is_mut);
+    return ir_new_ptr(G->C, pointee, mut);
 }
 
 static struct MirInstruction *select_field(struct Mir *mir, struct MirPlace object, int discr, int field, struct MirPlace output)
@@ -57,7 +57,7 @@ static void drop_fields_in_reverse(struct DropGenerator *G, struct Mir *mir, str
     for (int i = field_types->count - 1; i >= 0; --i) {
         IrType *field_type = IrTypeList_get(field_types, i);
         if (ir_needs_drop(G->C, field_type)) {
-            struct MirPlace const field = new_register(mir, new_ptr(G, field_type, PAW_TRUE));
+            struct MirPlace const field = new_register(mir, new_ptr(G, field_type, IR_MUTABLE));
             pushi(mir, data, select_field(mir, place, discr, i, field));
             pushi(mir, data, mir_new_drop(mir, TODO, field));
         }
@@ -68,7 +68,7 @@ static void drop_elements_in_reverse(struct DropGenerator *G, struct Mir *mir, s
 {
     if (ir_needs_drop(G->C, element_type)) {
         for (paw_Uint64 ri = 0; ri < length; ++ri) {
-            struct MirPlace const element = new_register(mir, new_ptr(G, element_type, PAW_TRUE));
+            struct MirPlace const element = new_register(mir, new_ptr(G, element_type, IR_MUTABLE));
             pushi(mir, data, select_element(mir, place, length - ri - 1, element));
             pushi(mir, data, mir_new_drop(mir, TODO, element));
         }
@@ -96,8 +96,9 @@ static void drop_tuple_fields(struct DropGenerator *G, struct Mir *mir, struct M
     struct MirBlockData const *data = MirBlockDataList_last(mir->blocks);
     struct MirInstruction *terminator = popi(data);
 
-    struct IrTuple *t = IrGetTuple(ir_deref(mir_place_type(mir, local)));
-    drop_fields_in_reverse(G, mir, data, local, 0, t->elems);
+    struct MirPlace const self = push_deref(mir, data, local);
+    struct IrTuple *t = IrGetTuple(ir_deref(mir_place_type(mir, self)));
+    drop_fields_in_reverse(G, mir, data, self, 0, t->elems);
 
     MirInstructionList_push(data->instructions, terminator);
 }
@@ -107,12 +108,13 @@ static void drop_array_elements(struct DropGenerator *G, struct Mir *mir, struct
     struct MirBlockData const *data = MirBlockDataList_last(mir->blocks);
     struct MirInstruction *terminator = popi(data);
 
-    struct IrArray const *t = IrGetArray(ir_deref(mir_place_type(mir, local)));
+    struct MirPlace const self = push_deref(mir, data, local);
+    struct IrArray const *t = IrGetArray(ir_deref(mir_place_type(mir, self)));
 
     paw_assert(t->length->kind == IR_CONST_VALUE);
     struct IrConstValue const len = t->length->value;
     paw_assert(IrIsInt(len.type) && IR_INT_KIND(len.type) == IR_USIZE);
-    drop_elements_in_reverse(G, mir, data, local, t->type, len.value.usize);
+    drop_elements_in_reverse(G, mir, data, self, t->type, len.value.usize);
 
     MirInstructionList_push(data->instructions, terminator);
 }
@@ -122,9 +124,10 @@ static void drop_struct_fields(struct DropGenerator *G, struct Mir *mir, struct 
     struct MirBlockData const *data = MirBlockDataList_last(mir->blocks);
     struct MirInstruction *terminator = popi(data);
 
-    struct IrAdt *t = IrGetAdt(ir_deref(mir_place_type(mir, local)));
+    struct MirPlace const self = push_deref(mir, data, local);
+    struct IrAdt *t = IrGetAdt(ir_deref(mir_place_type(mir, self)));
     IrTypeList *fields = instantiate_struct_fields(G->C, t);
-    drop_fields_in_reverse(G, mir, data, local, 0, fields);
+    drop_fields_in_reverse(G, mir, data, self, 0, fields);
 
     MirInstructionList_push(data->instructions, terminator);
 }
@@ -154,11 +157,12 @@ static void drop_enum_variants(struct DropGenerator *G, struct Mir *mir, struct 
     struct MirInstruction *terminator = popi(last_data);
     struct MirInstruction *store_ret = popi(last_data);
 
+    struct MirPlace const self = push_deref(mir, last_data, local);
     MirSwitchArmList *arms = MirSwitchArmList_new(ALLOCATOR_OF(mir));
     {
         // transform the return into a switch on the discriminant
         struct MirPlace const discr_value = new_register(mir, ir_new_int(G->C, IR_INT64));
-        pushi(mir, last_data, get_discriminant(mir, local, discr_value));
+        pushi(mir, last_data, get_discriminant(mir, self, discr_value));
         terminator->Switch_ = (struct MirSwitch){
             .kind = kMirSwitch,
             .discr = discr_value,
@@ -173,7 +177,7 @@ static void drop_enum_variants(struct DropGenerator *G, struct Mir *mir, struct 
     pushi(mir, exit_data, store_ret);
     push_return(mir, exit_data);
 
-    struct IrAdt *t = IrGetAdt(ir_deref(mir_place_type(mir, local)));
+    struct IrAdt *t = IrGetAdt(ir_deref(mir_place_type(mir, self)));
     struct IrAdtDef const *def = ir_get_adt_def(G->C, t->did);
     LIST_XFOREACH (def->variants, struct IrVariantDef *const, v) {
         int const discr = (*v)->discr;
@@ -192,7 +196,7 @@ static void drop_enum_variants(struct DropGenerator *G, struct Mir *mir, struct 
 
         // drop fields from this particular variant (indicated by "discr")
         IrTypeList *fields = instantiate_variant_fields(G->C, t, discr);
-        drop_fields_in_reverse(G, mir, block_data, local, discr, fields);
+        drop_fields_in_reverse(G, mir, block_data, self, discr, fields);
 
         push_goto(mir, block_data);
     }

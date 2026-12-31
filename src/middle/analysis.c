@@ -380,6 +380,13 @@ static void visit_block(struct VariableAnalyzer *V, MirBlock b)
                 break;
             }
 
+            case kMirAggregate: {
+                struct MirAggregate const *x = MirGetAggregate(*pinstr);
+                maybe_indicate_def(V, x->temp);
+                maybe_indicate_move(V, x->temp);
+                // (fallthrough)
+            }
+
             default: {
                 struct MirPlacePtrList const *loads = mir_get_loads(V->mir, *pinstr);
                 struct MirPlacePtrList const *stores = mir_get_stores(V->mir, *pinstr);

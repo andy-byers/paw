@@ -32,6 +32,7 @@ struct Mir *mir_new(struct Compiler *C, int modno, struct SourceSpan span, Str c
     };
     mir->captured = MirCaptureList_new(ALLOCATOR_OF(mir));
     mir->kcache = mir_kcache_new(mir);
+    mir->locals = MirLocalDataList_new(ALLOCATOR_OF(mir));
     mir->registers = MirRegisterDataList_new(ALLOCATOR_OF(mir));
     mir->blocks = MirBlockDataList_new(ALLOCATOR_OF(mir));
     mir->upvalues = MirUpvalueList_new(ALLOCATOR_OF(mir));
@@ -47,6 +48,18 @@ void mir_free(struct Mir *mir)
     MirUpvalueList_delete(mir->upvalues);
     mir_kcache_delete(mir, mir->kcache);
     pool_alloc(mir->pool, mir, sizeof(*mir), 0);
+}
+
+MirLocalId mir_new_local(struct Mir *mir, Str const *name, IrType *type, struct SourceSpan span)
+{
+    int const len = MirLocalDataList_len(mir->locals);
+    MirLocalDataList_push(mir->locals, (struct MirLocalData){
+                .is_captured = PAW_FALSE,
+                .name = name,
+                .type = type,
+                .span = span,
+            });
+    return (MirLocalId){len};
 }
 
 struct MirInstruction *mir_new_move(struct Mir *mir, struct SourceSpan span, struct MirPlace output, struct MirPlace target)
@@ -150,7 +163,7 @@ struct MirInstruction *mir_new_array(struct Mir *mir, struct SourceSpan span, st
     return instr;
 }
 
-struct MirInstruction *mir_new_aggregate(struct Mir *mir, struct SourceSpan span, struct MirPlaceList *fields, struct MirPlace output, int discr)
+struct MirInstruction *mir_new_aggregate(struct Mir *mir, struct SourceSpan span, struct MirPlaceList *fields, struct MirPlace temp, struct MirPlace output, int discr)
 {
     struct MirInstruction *instr = mir_new_instruction(mir);
     instr->Aggregate_ = (struct MirAggregate){
@@ -159,6 +172,7 @@ struct MirInstruction *mir_new_aggregate(struct Mir *mir, struct SourceSpan span
         .span = span,
         .discr = discr,
         .fields = fields,
+        .temp = temp,
         .output = output,
     };
     return instr;
@@ -978,6 +992,225 @@ void mir_renumber_basic_blocks(struct Mir *mir)
     compiler_free_pool(C, X.pool);
 }
 
+MirPlacePtrList *mir_get_inputs(struct Mir *mir, struct MirInstruction *instr)
+{
+#define ADD_INPUT(x) MirPlacePtrList_push(inputs, &(x))
+#define ADD_INPUTS(xs) \
+    LIST_FOREACH (xs, pp) \
+        ADD_INPUT(*pp)
+
+    struct MirPlace *pp;
+    struct MirPlacePtrList *inputs = MirPlacePtrList_new(ALLOCATOR_OF(mir));
+
+    switch (MIR_KINDOF(instr)) {
+        case kMirMove: {
+            struct MirMove *x = MirGetMove(instr);
+            ADD_INPUT(x->target);
+            break;
+        }
+        case kMirLoad: {
+            struct MirLoad *x = MirGetLoad(instr);
+            ADD_INPUT(x->pointer);
+            break;
+        }
+        case kMirStore: {
+            struct MirStore *x = MirGetStore(instr);
+            ADD_INPUT(x->pointer);
+            ADD_INPUT(x->value);
+            break;
+        }
+        case kMirAddrOf: {
+            struct MirAddrOf *x = MirGetAddrOf(instr);
+            ADD_INPUT(x->input);
+            break;
+        }
+        case kMirAggregate: {
+            struct MirAggregate *x = MirGetAggregate(instr);
+            ADD_INPUTS(x->fields);
+            break;
+        }
+        case kMirKill: {
+            struct MirKill *x = MirGetKill(instr);
+            ADD_INPUT(x->target);
+            break;
+        }
+        case kMirDrop: {
+            struct MirDrop *x = MirGetDrop(instr);
+            ADD_INPUT(x->target);
+            break;
+        }
+        case kMirCall: {
+            struct MirCall *x = MirGetCall(instr);
+            ADD_INPUT(x->target);
+            ADD_INPUTS(x->args);
+            break;
+        }
+        case kMirCast: {
+            struct MirCast *x = MirGetCast(instr);
+            ADD_INPUT(x->target);
+            break;
+        }
+        case kMirArrayGEP: {
+            struct MirArrayGEP *x = MirGetArrayGEP(instr);
+            ADD_INPUT(x->array);
+            ADD_INPUT(x->index);
+            break;
+        }
+        case kMirStructGEP: {
+            struct MirStructGEP *x = MirGetStructGEP(instr);
+            ADD_INPUT(x->object);
+            break;
+        }
+        case kMirGetDiscriminant: {
+            struct MirGetDiscriminant *x = MirGetGetDiscriminant(instr);
+            ADD_INPUT(x->object);
+            break;
+        }
+        case kMirGetRange: {
+            struct MirGetRange *x = MirGetGetRange(instr);
+            ADD_INPUT(x->object);
+            ADD_INPUT(x->lower);
+            ADD_INPUT(x->upper);
+            break;
+        }
+        case kMirUnaryOp: {
+            struct MirUnaryOp *x = MirGetUnaryOp(instr);
+            ADD_INPUT(x->val);
+            break;
+        }
+        case kMirBinaryOp: {
+            struct MirBinaryOp *x = MirGetBinaryOp(instr);
+            ADD_INPUT(x->lhs);
+            ADD_INPUT(x->rhs);
+            break;
+        }
+        case kMirArray: {
+            struct MirArray *x = MirGetArray(instr);
+            ADD_INPUTS(x->elems);
+            break;
+        }
+        case kMirSetRange: {
+            struct MirSetRange *x = MirGetSetRange(instr);
+            ADD_INPUT(x->object);
+            ADD_INPUT(x->lower);
+            ADD_INPUT(x->upper);
+            ADD_INPUT(x->value);
+            break;
+        }
+        case kMirCapture: {
+            struct MirCapture *x = MirGetCapture(instr);
+            ADD_INPUT(x->target);
+            break;
+        }
+        case kMirBranch: {
+            struct MirBranch *x = MirGetBranch(instr);
+            ADD_INPUT(x->cond);
+            break;
+        }
+        case kMirSwitch: {
+            struct MirSwitch *x = MirGetSwitch(instr);
+            ADD_INPUT(x->discr);
+            break;
+        }
+        case kMirNoop:
+        case kMirGetConstant:
+        case kMirGlobal:
+        case kMirAllocLocal:
+        case kMirClosure:
+        case kMirReturn:
+        case kMirGoto:
+        case kMirUnreachable:
+            break;
+    }
+    return inputs;
+
+#undef ADD_INPUTS
+#undef ADD_INPUT
+}
+
+MirPlacePtrList *mir_get_outputs(struct Mir *mir, struct MirInstruction *instr)
+{
+#define ADD_OUTPUT(x) MirPlacePtrList_push(outputs, &(x))
+#define ADD_OUTPUTS(xs) \
+    LIST_FOREACH (xs, pp) \
+        ADD_OUTPUT(*pp)
+
+    struct MirPlacePtrList *outputs = MirPlacePtrList_new(ALLOCATOR_OF(mir));
+
+    switch (MIR_KINDOF(instr)) {
+        case kMirMove:
+            ADD_OUTPUT(MirGetMove(instr)->output);
+            break;
+        case kMirLoad:
+            ADD_OUTPUT(MirGetLoad(instr)->output);
+            break;
+        case kMirAddrOf:
+            ADD_OUTPUT(MirGetAddrOf(instr)->output);
+            break;
+        case kMirGlobal:
+            ADD_OUTPUT(MirGetGlobal(instr)->output);
+            break;
+        case kMirAllocLocal:
+            // TODO: this should not cause `output` to be defined since this hides use before init errors... in fact, there is not much need for AllocLocal anymore... (was used to allocate a heap slot for captured vars)
+//            ADD_OUTPUT(MirGetAllocLocal(instr)->output);
+            break;
+        case kMirAggregate:
+            ADD_OUTPUT(MirGetAggregate(instr)->output);
+            break;
+        case kMirArray:
+            ADD_OUTPUT(MirGetArray(instr)->output);
+            break;
+        case kMirCall:
+            ADD_OUTPUT(MirGetCall(instr)->output);
+            break;
+        case kMirCast:
+            ADD_OUTPUT(MirGetCast(instr)->output);
+            break;
+        case kMirClosure:
+            ADD_OUTPUT(MirGetClosure(instr)->output);
+            break;
+        case kMirStructGEP:
+            ADD_OUTPUT(MirGetStructGEP(instr)->output);
+            break;
+        case kMirArrayGEP:
+            ADD_OUTPUT(MirGetArrayGEP(instr)->output);
+            break;
+        case kMirGetConstant:
+            ADD_OUTPUT(MirGetGetConstant(instr)->output);
+            break;
+        case kMirGetDiscriminant:
+            ADD_OUTPUT(MirGetGetDiscriminant(instr)->output);
+            break;
+        case kMirGetRange:
+            ADD_OUTPUT(MirGetGetRange(instr)->output);
+            break;
+        case kMirSetRange:
+            ADD_OUTPUT(MirGetSetRange(instr)->object);
+            break;
+        case kMirUnaryOp:
+            ADD_OUTPUT(MirGetUnaryOp(instr)->output);
+            break;
+        case kMirBinaryOp:
+            ADD_OUTPUT(MirGetBinaryOp(instr)->output);
+            break;
+        case kMirNoop:
+        case kMirReturn:
+        case kMirGoto:
+        case kMirUnreachable:
+        case kMirCapture:
+        case kMirDrop:
+        case kMirKill:
+        case kMirStore:
+        case kMirBranch:
+        case kMirSwitch:
+            break;
+    }
+    return outputs;
+
+#undef ADD_OUTPUTS
+#undef ADD_OUTPUT
+}
+
 MirPlacePtrList *mir_get_loads(struct Mir *mir, struct MirInstruction *instr)
 {
 #define ADD_INPUT(x) MirPlacePtrList_push(inputs, &(x))
@@ -1632,9 +1865,9 @@ static void dump_instruction(struct Printer *P, struct MirInstruction *instr)
         case kMirAllocLocal: {
             struct MirAllocLocal *t = MirGetAllocLocal(instr);
             IrType *output_type = mir_place_type(P->mir, t->output);
-            PRINT_LITERAL(P, "alloc ");
             print_place(P, t->output);
-            PRINT_FORMAT(P, " (\"%s\")", ir_print_type(P->C, output_type));
+            PRINT_LITERAL(P, " = alloc ");
+            PRINT_FORMAT(P, " (\"%s\")", ir_print_type(P->C, ir_deref(output_type)));
             break;
         }
         case kMirNoop: {
@@ -1692,10 +1925,21 @@ static void dump_instruction(struct Printer *P, struct MirInstruction *instr)
             break;
         }
         case kMirAggregate: {
-            struct MirAggregate *t = MirGetAggregate(instr);
+            struct MirAggregate const *t = MirGetAggregate(instr);
+            IrType *type = mir_place_type(P->mir, t->output);
+            paw_Bool is_enum = PAW_FALSE;
+            if (IrIsAdt(type)) {
+                struct IrAdtDef const *def = ir_get_adt_def(P->C, IR_TYPE_DID(type));
+                is_enum = !def->is_struct;
+            }
             PRINT_LITERAL(P, "aggregate ");
             print_place(P, t->output);
             PRINT_LITERAL(P, " = [");
+            if (is_enum) {
+                PRINT_FORMAT(P, "#%d", t->discr);
+                if (MirPlaceList_len(t->fields) != 0)
+                    PRINT_LITERAL(P, ", ");
+            }
             print_place_list(P, t->fields);
             PRINT_CHAR(P, ']');
             break;
